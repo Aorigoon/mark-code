@@ -1,0 +1,304 @@
+/// Agent loop — Mark Engine ka dil.
+///
+/// Ek turn ka cycle:
+///   model ko bhejo -> text + tool calls aayein -> calls validate karo
+///   -> permission check -> execute karo -> results wapas bhejo -> repeat
+///
+/// Loop tab rukta hai jab: model baghair tool call ke jawab de (done),
+/// [maxSteps] khatam hon, user cancel kare, ya error aaye.
+///
+/// Strict points:
+/// - Har request par system prompt + constitution dobara bheja jata hai.
+/// - Ghalat tool call execute nahi hoti — repair hint ke saath wapas.
+/// - Context budget bharne par compaction hoti hai (summary + constitution),
+///   history chup-chaap kaati nahi jati.
+library;
+
+import 'dart:async';
+
+import '../providers/provider.dart';
+import '../tools/tool.dart';
+import 'state_machine.dart';
+import 'strict_rules.dart';
+import 'tool_call_validator.dart';
+
+/// Loop se bahar aane wale events (UI / SSE inko dikhata hai).
+abstract class AgentEvent {
+  const AgentEvent();
+}
+
+class AgentTextEvent extends AgentEvent {
+  final String text;
+  const AgentTextEvent(this.text);
+}
+
+class AgentToolCallEvent extends AgentEvent {
+  final ToolCall call;
+  const AgentToolCallEvent(this.call);
+}
+
+class AgentToolResultEvent extends AgentEvent {
+  final String toolName;
+  final bool ok;
+  final String output;
+  const AgentToolResultEvent(this.toolName, this.ok, this.output);
+}
+
+class AgentPhaseEvent extends AgentEvent {
+  final EnginePhase phase;
+  const AgentPhaseEvent(this.phase);
+}
+
+class AgentDoneEvent extends AgentEvent {
+  final String text;
+  final int stepsUsed;
+  const AgentDoneEvent(this.text, this.stepsUsed);
+}
+
+class AgentErrorEvent extends AgentEvent {
+  final String message;
+  const AgentErrorEvent(this.message);
+}
+
+class AgentResult {
+  final String text;
+  final int stepsUsed;
+  final int toolCallsMade;
+  final String finishReason; // done | max_steps | cancelled | error
+  final int estimatedInputTokens;
+  final int estimatedOutputTokens;
+
+  const AgentResult({
+    required this.text,
+    required this.stepsUsed,
+    required this.toolCallsMade,
+    required this.finishReason,
+    required this.estimatedInputTokens,
+    required this.estimatedOutputTokens,
+  });
+}
+
+/// History ko chhota karne ka tareeqa — caller decide karta hai
+/// (chhote model se summarize, ya purani history kaatna).
+typedef CompactionHandler = Future<String> Function(
+  List<ChatMessage> messages,
+);
+
+class AgentLoop {
+  final ChatProvider provider;
+  final String model;
+  final List<Tool> tools;
+  final ToolContext toolContext;
+  final PhaseController phases;
+
+  final int maxSteps;
+  final int contextBudgetTokens;
+  final Duration toolTimeout;
+  final CompactionHandler? onCompact;
+  final bool Function()? isCancelled;
+
+  AgentLoop({
+    required this.provider,
+    required this.model,
+    required this.tools,
+    required this.toolContext,
+    PhaseController? phases,
+    this.maxSteps = 25,
+    this.contextBudgetTokens = 100000,
+    this.toolTimeout = const Duration(seconds: 120),
+    this.onCompact,
+    this.isCancelled,
+  }) : phases = phases ?? PhaseController();
+
+  Future<AgentResult> run({
+    required String systemPrompt,
+    required List<ChatMessage> history,
+    void Function(AgentEvent event)? onEvent,
+  }) async {
+    final toolDefs = {for (final t in tools) t.name: t.definition};
+    final toolByName = {for (final t in tools) t.name: t};
+    final messages = <ChatMessage>[
+      ChatMessage.system(systemPrompt),
+      ...history,
+    ];
+    var steps = 0;
+    var callsMade = 0;
+    var inTokens = 0;
+    var outTokens = 0;
+    var lastText = '';
+
+    void emit(AgentEvent e) => onEvent?.call(e);
+
+    try {
+      if (phases.phase == EnginePhase.idle) {
+        phases.transitionTo(EnginePhase.plan);
+      }
+      if (phases.phase == EnginePhase.plan) {
+        phases.transitionTo(EnginePhase.execute);
+      }
+      emit(AgentPhaseEvent(phases.phase));
+    } catch (_) {
+      // Pehle se execute/verify me hon to theek hai.
+    }
+
+    while (steps < maxSteps) {
+      if (isCancelled?.call() ?? false) {
+        return AgentResult(
+          text: lastText,
+          stepsUsed: steps,
+          toolCallsMade: callsMade,
+          finishReason: 'cancelled',
+          estimatedInputTokens: inTokens,
+          estimatedOutputTokens: outTokens,
+        );
+      }
+      steps++;
+
+      // Context budget — bhar gaya to compact karo, chup-chaap kaato nahi.
+      final used = messages.fold<int>(
+        0,
+        (sum, m) => sum + estimateTokens(m.content ?? ''),
+      );
+      if (used > contextBudgetTokens) {
+        final summary = onCompact != null
+            ? await onCompact!(messages)
+            : 'Pichli baat ka nichor maujood nahi (compaction handler nahi laga).';
+        messages
+          ..clear()
+          ..add(ChatMessage.system(
+            Constitution.compactedPrompt(summary: summary),
+          ));
+      }
+
+      // Har request par constitution dobara — model bhool nahi sakta.
+      final requestMessages = <ChatMessage>[
+        ChatMessage.system(systemPrompt),
+        ...messages.where((m) => m.role != 'system'),
+      ];
+
+      String text = '';
+      final calls = <ToolCall>[];
+      try {
+        await for (final d in provider.chatStream(
+          model: model,
+          messages: requestMessages,
+          tools: toolDefs.values.toList(),
+        )) {
+          if (d.text != null) {
+            text += d.text!;
+            emit(AgentTextEvent(d.text!));
+          }
+          if (d.toolCall != null) calls.add(d.toolCall!);
+        }
+      } on ProviderRateLimitException catch (e) {
+        emit(AgentErrorEvent('Rate limit: ${e.message}'));
+        return AgentResult(
+          text: lastText,
+          stepsUsed: steps,
+          toolCallsMade: callsMade,
+          finishReason: 'error',
+          estimatedInputTokens: inTokens,
+          estimatedOutputTokens: outTokens,
+        );
+      } catch (e) {
+        emit(AgentErrorEvent(e.toString()));
+        return AgentResult(
+          text: lastText,
+          stepsUsed: steps,
+          toolCallsMade: callsMade,
+          finishReason: 'error',
+          estimatedInputTokens: inTokens,
+          estimatedOutputTokens: outTokens,
+        );
+      }
+
+      inTokens += estimateTokens(
+        requestMessages.map((m) => m.content ?? '').join(),
+      );
+      outTokens += estimateTokens(text);
+      lastText = text;
+
+      // Koi tool call nahi — model ka jawab aa gaya, kaam khatam.
+      if (calls.isEmpty) {
+        emit(AgentDoneEvent(text, steps));
+        return AgentResult(
+          text: text,
+          stepsUsed: steps,
+          toolCallsMade: callsMade,
+          finishReason: 'done',
+          estimatedInputTokens: inTokens,
+          estimatedOutputTokens: outTokens,
+        );
+      }
+
+      messages.add(ChatMessage.assistant(text, calls));
+
+      for (final call in calls) {
+        callsMade++;
+        emit(AgentToolCallEvent(call));
+        final validation =
+            ToolCallValidator.validate(call, toolDefs);
+        if (!validation.valid) {
+          // Ghalat call — execute nahi, repair hint wapas.
+          messages.add(ChatMessage(
+            role: 'tool',
+            content: validation.repairHint,
+            toolCallId: call.id,
+          ));
+          emit(AgentToolResultEvent(call.name, false, 'Invalid call.'));
+          continue;
+        }
+        final tool = toolByName[call.name]!;
+        final perm = toolContext.permissionFor(call.name);
+        if (perm == ToolPermission.denied) {
+          messages.add(ChatMessage(
+            role: 'tool',
+            content: 'Tool "${call.name}" denied hai (policy).',
+            toolCallId: call.id,
+          ));
+          continue;
+        }
+        if (perm == ToolPermission.ask) {
+          final ask = toolContext.onAskPermission;
+          final allowed =
+              ask != null ? await ask(tool, validation.args!) : false;
+          if (!allowed) {
+            messages.add(ChatMessage(
+              role: 'tool',
+              content: 'User ne "${call.name}" allow nahi kiya.',
+              toolCallId: call.id,
+            ));
+            emit(AgentToolResultEvent(call.name, false, 'Denied by user.'));
+            continue;
+          }
+        }
+        ToolResult result;
+        try {
+          result = await tool
+              .execute(validation.args!, toolContext)
+              .timeout(toolTimeout);
+        } on TimeoutException {
+          result = const ToolResult.fail('Tool timeout (120s).');
+        } catch (e) {
+          result = ToolResult.fail(e.toString());
+        }
+        messages.add(ChatMessage(
+          role: 'tool',
+          content: truncateOutput(result.asMessage),
+          toolCallId: call.id,
+        ));
+        emit(AgentToolResultEvent(call.name, result.ok, result.asMessage));
+      }
+    }
+
+    emit(AgentErrorEvent('Max steps ($maxSteps) khatam — kaam adhoora hai.'));
+    return AgentResult(
+      text: lastText,
+      stepsUsed: steps,
+      toolCallsMade: callsMade,
+      finishReason: 'max_steps',
+      estimatedInputTokens: inTokens,
+      estimatedOutputTokens: outTokens,
+    );
+  }
+}

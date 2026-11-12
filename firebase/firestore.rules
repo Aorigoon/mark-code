@@ -1,0 +1,12 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // A user can read, create, and cancel only their own deletion request.
+    match /deletion_requests/{uid} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.deleteAt is timestamp
+        && request.resource.data.deleteAt > request.time + duration.value(14, 'd');
+    }
+  }
+}

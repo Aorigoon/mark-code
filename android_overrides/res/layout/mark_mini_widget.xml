@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mark Mini cat: the cat and one word. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/mark_w_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/mark_w_bg_mark">
+
+    <!-- Rounded background drawn by MarkWidgets (any colour from the widget studio). -->
+    <ImageView
+        android:id="@+id/mark_w_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:importantForAccessibility="no" />
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="8dp">
+    <ViewFlipper
+        android:id="@+id/mark_w_cat"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:autoStart="true"
+        android:flipInterval="400"
+        android:layout_weight="1">
+        <ImageView
+            android:id="@+id/mark_w_f0"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_cat_sleep_0" />
+        <ImageView
+            android:id="@+id/mark_w_f1"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_cat_sleep_1" />
+        <ImageView
+            android:id="@+id/mark_w_f2"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_cat_sleep_2" />
+        <ImageView
+            android:id="@+id/mark_w_f3"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_cat_sleep_3" />
+        <ImageView
+            android:id="@+id/mark_w_f4"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_cat_sleep_4" />
+        <ImageView
+            android:id="@+id/mark_w_f5"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_cat_sleep_5" />
+        <ImageView
+            android:id="@+id/mark_w_f6"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_cat_sleep_6" />
+        <ImageView
+            android:id="@+id/mark_w_f7"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_cat_sleep_7" />
+    </ViewFlipper>
+
+    <TextView
+        android:id="@+id/mark_w_title_clean"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="Sleeping"
+        android:textColor="#FFFFFFFF"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+</LinearLayout>
+</FrameLayout>

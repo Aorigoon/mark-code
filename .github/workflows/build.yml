@@ -1,0 +1,90 @@
+name: Build Flutter APK
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: 'stable'
+    - name: Generate and configure Android project
+      run: |
+        flutter create . --platforms=android
+        rm -f test/widget_test.dart
+        sudo apt-get install -y imagemagick
+        python3 tool/configure_android.py
+
+    - name: Signing (Mark release key from repo secrets, so updates install over the old app)
+      if: ${{ secrets.MARK_KEYSTORE_B64 != '' }}
+      env:
+        MARK_KEYSTORE_B64: ${{ secrets.MARK_KEYSTORE_B64 }}
+        MARK_STORE_PASSWORD: ${{ secrets.MARK_STORE_PASSWORD }}
+        MARK_KEY_PASSWORD: ${{ secrets.MARK_KEY_PASSWORD }}
+      run: |
+        echo "$MARK_KEYSTORE_B64" | base64 -d > android/mark-release.jks
+        printf 'storeFile=../mark-release.jks\nstorePassword=%s\nkeyAlias=mark\nkeyPassword=%s\n' "$MARK_STORE_PASSWORD" "$MARK_KEY_PASSWORD" > android/key.properties
+        cat >> android/app/build.gradle.kts <<'GRADLE'
+
+        val markProps: Map<String, String> = rootProject.file("key.properties").readLines().filter { it.contains("=") }.associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
+        android {
+            signingConfigs {
+                create("markRelease") {
+                    storeFile = file(markProps.getValue("storeFile"))
+                    storePassword = markProps.getValue("storePassword")
+                    keyAlias = markProps.getValue("keyAlias")
+                    keyPassword = markProps.getValue("keyPassword")
+                }
+            }
+            buildTypes {
+                release {
+                    signingConfig = signingConfigs.getByName("markRelease")
+                }
+            }
+        }
+        GRADLE
+
+    - name: Analyze and test
+      run: |
+        flutter analyze --no-fatal-infos --no-fatal-warnings
+        flutter test test/engine/engine_test.dart
+
+    - name: Build APK
+      run: |
+        if [ -f android/key.properties ]; then
+          flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols --dart-define=GITHUB_OAUTH_CLIENT_ID=${{ vars.GITHUB_OAUTH_CLIENT_ID }}
+          APK=build/app/outputs/flutter-apk/app-release.apk
+        else
+          echo "No signing secrets in this repo — building debug APK."
+          flutter build apk --debug --target-platform android-arm64 --dart-define=GITHUB_OAUTH_CLIENT_ID=${{ vars.GITHUB_OAUTH_CLIENT_ID }}
+          APK=build/app/outputs/flutter-apk/app-debug.apk
+        fi
+        echo "APK_PATH=$APK" >> $GITHUB_ENV
+        keytool -printcert -jarfile "$APK" || true
+        # R8 must be off: plugin class names must survive in classes.dex.
+        unzip -p "$APK" 'classes*.dex' > /tmp/all.dex
+        grep -a -q 'Lio/flutter/plugins/googlesignin/' /tmp/all.dex && echo 'R8 off: OK' || { echo 'R8 still on: class names obfuscated'; exit 1; }
+
+    # Dart names are obfuscated in the APK; these symbols decode crash traces.
+    - name: Keep Dart symbols
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: dart-symbols
+        path: build/symbols
+        retention-days: 7
+
+    - name: Release APK
+      if: github.ref == 'refs/heads/main'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: latest
+        files: ${{ env.APK_PATH }}
+        name: Mark Code - Latest Build
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

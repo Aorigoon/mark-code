@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mark Dot matrix: LED cat + mood word, chat title in mono below. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/mark_w_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/mark_w_bg_dot"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="12dp">
+    <ViewFlipper
+        android:id="@+id/mark_w_cat"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:autoStart="true"
+        android:flipInterval="400"
+        android:layout_weight="1">
+        <ImageView
+            android:id="@+id/mark_w_f0"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_dot_sleep_0" />
+        <ImageView
+            android:id="@+id/mark_w_f1"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_dot_sleep_1" />
+        <ImageView
+            android:id="@+id/mark_w_f2"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_dot_sleep_2" />
+        <ImageView
+            android:id="@+id/mark_w_f3"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_dot_sleep_3" />
+        <ImageView
+            android:id="@+id/mark_w_f4"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_dot_sleep_4" />
+        <ImageView
+            android:id="@+id/mark_w_f5"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_dot_sleep_5" />
+        <ImageView
+            android:id="@+id/mark_w_f6"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_dot_sleep_6" />
+        <ImageView
+            android:id="@+id/mark_w_f7"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:src="@drawable/mark_dot_sleep_7" />
+    </ViewFlipper>
+
+    <TextView
+        android:id="@+id/mark_w_sub_mono"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:fontFamily="monospace"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="tap to start a chat"
+        android:textColor="#80FFFFFF"
+        android:textSize="11sp" />
+</LinearLayout>

@@ -1,0 +1,29 @@
+{
+ "youtube": [
+  "yt-audit",
+  "yt-banner",
+  "yt-channel",
+  "yt-chapters",
+  "yt-comment",
+  "yt-edit",
+  "yt-package",
+  "yt-plan",
+  "yt-policy",
+  "yt-retention",
+  "yt-script",
+  "yt-seo",
+  "yt-shorts",
+  "yt-upload",
+  "yt-viral"
+ ],
+ "video": [
+  "article-card",
+  "kaggle-render",
+  "map",
+  "meme-fx",
+  "meme-maker",
+  "real-photo",
+  "script-plan",
+  "transitions"
+ ]
+}

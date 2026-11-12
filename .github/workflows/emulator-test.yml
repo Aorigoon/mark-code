@@ -1,0 +1,52 @@
+name: Emulator test
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - name: Free disk space
+      run: |
+        sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/lib/node_modules /usr/share/swift
+        sudo docker image prune -a -f || true
+        df -h /
+    - uses: actions/checkout@v4
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: 'stable'
+    - name: Configure
+      run: |
+        flutter create . --platforms=android
+        rm -f test/widget_test.dart
+        sudo apt-get install -y imagemagick
+        python3 tool/configure_android.py
+    - name: Build test APK (x86_64 + arm64, login skipped)
+      run: |
+        flutter build apk --release --target-platform android-x64,android-arm64 --dart-define=MARK_TEST_SKIP_AUTH=true
+        cp build/app/outputs/flutter-apk/app-release.apk /tmp/mark-test.apk
+        rm -rf build/app/intermediates build/app/tmp ~/.gradle/caches
+        mkdir -p build/app/outputs/flutter-apk && cp /tmp/mark-test.apk build/app/outputs/flutter-apk/app-release.apk
+        df -h /
+    - name: Enable KVM
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - name: Run on emulator
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        arch: x86_64
+        target: google_apis
+        disable-animations: false
+        script: bash tool/emulator_probe.sh
+    - name: Publish results
+      if: always()
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        mkdir -p probe && cd probe && zip -r ../probe.zip . && cd ..
+        gh release delete emulator-test -y --cleanup-tag || true
+        gh release create emulator-test probe.zip --title "Emulator test" --notes "auto" --prerelease

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp"
+    android:minHeight="150dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="90dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:initialLayout="@layout/mui_widget"
+    android:previewLayout="@layout/mui_widget"
+    android:previewImage="@drawable/mark_cat_work_2"
+    android:description="@string/mui_widget_description"
+    android:widgetCategory="home_screen" />

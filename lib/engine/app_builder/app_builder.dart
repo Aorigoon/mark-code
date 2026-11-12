@@ -1,0 +1,246 @@
+/// App builder — single prompt se poori app.
+///
+/// Pipeline (Hark jaisa one-shot build, lekin apne engine par):
+///   brief -> plan -> scaffold + build (agent loop) -> verify loop
+///   -> fail ho to fix karke dobara -> done
+///
+/// Design tokens har step par lage hote hain, is liye output ki design
+/// consistent rehti hai.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import '../design/app_builder_prompt.dart';
+import '../design/design_tokens.dart';
+import '../engine_config.dart';
+import '../loop/agent_loop.dart';
+import '../loop/state_machine.dart';
+import '../loop/strict_rules.dart';
+import '../memory/engine_memory.dart';
+import '../providers/provider.dart';
+import '../providers/registry.dart';
+import '../tools/builtin_tools.dart';
+import '../tools/tool.dart';
+import '../verify/verify_loop.dart';
+
+class DesignBrief {
+  final String appName;
+  final String tagline;
+  final List<String> screens;
+  final String navigation;
+  final List<String> features;
+
+  const DesignBrief({
+    required this.appName,
+    required this.tagline,
+    required this.screens,
+    required this.navigation,
+    required this.features,
+  });
+
+  factory DesignBrief.fromJson(Map<String, Object?> json) => DesignBrief(
+        appName: json['appName'] as String? ?? 'App',
+        tagline: json['tagline'] as String? ?? '',
+        screens: (json['screens'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            [],
+        navigation: json['navigation'] as String? ?? 'bottom-nav',
+        features: (json['features'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            [],
+      );
+}
+
+class AppBuildResult {
+  final bool success;
+  final DesignBrief? brief;
+  final String summary;
+  final VerifyReport? verifyReport;
+  final int stepsUsed;
+
+  const AppBuildResult({
+    required this.success,
+    this.brief,
+    required this.summary,
+    this.verifyReport,
+    required this.stepsUsed,
+  });
+}
+
+class AppBuilder {
+  final EngineConfig config;
+  final Future<String?> Function(String providerId) keyProvider;
+  final Future<ToolContext> Function(String workspaceDir) contextFactory;
+
+  const AppBuilder({
+    required this.config,
+    required this.keyProvider,
+    required this.contextFactory,
+  });
+
+  /// Ek prompt se app banao.
+  Future<AppBuildResult> runBrief(
+    String prompt, {
+    String platform = 'flutter', // 'flutter' | 'react-web'
+    EngineMemory? memory,
+    void Function(AgentEvent event)? onEvent,
+  }) async {
+    final phases = PhaseController();
+    final apiKey = await keyProvider(config.providerId);
+    if (apiKey == null || apiKey.isEmpty) {
+      return const AppBuildResult(
+        success: false,
+        summary: 'API key nahi mili. Pehle provider ki key lagao (BYOK).',
+        stepsUsed: 0,
+      );
+    }
+    final provider = ProviderRegistry.build(
+      providerId: config.providerId,
+      apiKey: apiKey,
+    );
+    final tokens = MarkDesignTokens.forTheme('neutral');
+    final ctx = await contextFactory(config.workspaceDir);
+    var totalSteps = 0;
+
+    // 1. BRIEF — chhote model se bhi chal sakta hai.
+    phases.transitionTo(EnginePhase.plan);
+    onEvent?.call(AgentPhaseEvent(EnginePhase.plan));
+    DesignBrief brief;
+    try {
+      final briefCompletion = await provider.chat(
+        model: config.smallModel ?? config.model,
+        messages: [
+          const ChatMessage.system(
+            'You write short JSON design briefs for apps. '
+            'Reply with ONLY valid JSON, no markdown.',
+          ),
+          ChatMessage.user(
+            'App idea: $prompt\n'
+            'JSON format: {"appName": "...", "tagline": "...", '
+            '"screens": ["...", "..."], "navigation": "bottom-nav", '
+            '"features": ["...", "..."]}',
+          ),
+        ],
+        temperature: 0.3,
+      );
+      brief = DesignBrief.fromJson(
+        _extractJson(briefCompletion.text),
+      );
+    } catch (e) {
+      brief = DesignBrief(
+        appName: 'App',
+        tagline: prompt,
+        screens: const ['Home'],
+        navigation: 'bottom-nav',
+        features: const [],
+      );
+    }
+
+    // 2. BUILD — agent loop, app-builder prompt ke saath.
+    final systemPrompt = Constitution.buildSystemPrompt(
+      agentIdentity: buildAppBuilderSystemPrompt(
+        platform: platform,
+        tokens: tokens,
+      ),
+      currentGoal: 'Build "${brief.appName}": ${brief.tagline}\n'
+          'Screens: ${brief.screens.join(', ')}\n'
+          'Navigation: ${brief.navigation}\n'
+          'Features: ${brief.features.join(', ')}',
+      projectMemory: memory?.buildBlock(),
+    );
+    final loop = AgentLoop(
+      provider: provider,
+      model: config.model,
+      tools: defaultTools(),
+      toolContext: ctx,
+      phases: phases,
+      maxSteps: config.maxSteps,
+      contextBudgetTokens: config.contextBudgetTokens,
+    );
+    final buildResult = await loop.run(
+      systemPrompt: systemPrompt,
+      history: [
+        ChatMessage.user(
+          'Build this app now: "$prompt"\n'
+          'Design brief: ${brief.appName} — ${brief.tagline}. '
+          'Screens: ${brief.screens.join(', ')}.',
+        ),
+      ],
+      onEvent: onEvent,
+    );
+    totalSteps += buildResult.stepsUsed;
+    if (buildResult.finishReason == 'error') {
+      return AppBuildResult(
+        success: false,
+        brief: brief,
+        summary: 'Build me error: ${buildResult.text}',
+        stepsUsed: totalSteps,
+      );
+    }
+
+    // 3. VERIFY LOOP — fail ho to fix karke dobara.
+    phases.transitionTo(EnginePhase.verify);
+    onEvent?.call(AgentPhaseEvent(EnginePhase.verify));
+    final verify = VerifyLoop(
+      checks: platform == 'flutter'
+          ? [
+              FlutterChecks.analyze,
+              FlutterChecks.test,
+            ]
+          : [const ShellCheck('build', 'npm run build')],
+      maxAttempts: config.maxVerifyAttempts,
+    );
+    VerifyReport? report;
+    for (var attempt = 1;
+        attempt <= config.maxVerifyAttempts;
+        attempt++) {
+      report = await verify.runOnce(ctx, attempt: attempt);
+      if (report.passed) break;
+      // Fix round — failure report agent ko wapas.
+      phases.transitionTo(EnginePhase.execute);
+      final fix = await loop.run(
+        systemPrompt: systemPrompt,
+        history: [
+          ChatMessage.user(
+            'Verify fail hui. In ghaltiyon ko theek karo, kuch aur mat badlo:\n'
+            '${report.failureReport}',
+          ),
+        ],
+        onEvent: onEvent,
+      );
+      totalSteps += fix.stepsUsed;
+      phases.transitionTo(EnginePhase.verify);
+    }
+
+    final ok = report?.passed ?? false;
+    if (ok) phases.transitionTo(EnginePhase.done);
+    return AppBuildResult(
+      success: ok,
+      brief: brief,
+      summary: ok
+          ? '"${brief.appName}" ban gayi — analyze + test pass. '
+              'Screens: ${brief.screens.join(', ')}.'
+          : '"${brief.appName}" bani lekin verify fail hai '
+              '(${config.maxVerifyAttempts} attempts ke baad). '
+              '${report?.failureReport ?? ''}',
+      verifyReport: report,
+      stepsUsed: totalSteps,
+    );
+  }
+
+  /// Model ke jawab se JSON nikalo (markdown fences ke saath bhi).
+  static Map<String, Object?> _extractJson(String text) {
+    final start = text.indexOf('{');
+    final end = text.lastIndexOf('}');
+    if (start < 0 || end <= start) return {};
+    try {
+      final decoded = jsonDecode(text.substring(start, end + 1));
+      return decoded is Map<String, Object?> ? decoded : {};
+    } catch (_) {
+      return {};
+    }
+  }
+}

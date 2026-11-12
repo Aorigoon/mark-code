@@ -1,0 +1,121 @@
+# Mark Engine — Architecture Plan
+
+> Status: v1 implemented (2026-11-12). Engine library + compat server +
+> app builder maujood hain. Wiring aur baaqi providers Phase 2 me.
+
+## Maqsad
+
+OpenCode ki jagah apna halka AI coding agent — Dart me in-process,
+mobile + desktop dono par. Koi binary download nahi, koi alag server
+nahi. Model BYOK (user apni key lagata hai), is liye Mark ko inference
+ka $0 kharcha hai.
+
+## Kya seekha (open-source study)
+
+### OpenCode (anomalyco/opencode, MIT, 226k stars) — gehra study hua
+
+- Monorepo (TypeScript/Bun): `packages/ai` (loop, providers, tools),
+  `packages/core` (agent, session, permission, MCP, skills),
+  `packages/server` (HTTP API + SSE), `packages/protocol/openapi.json`
+  (poora API spec — Mark Engine ka compat server isi par bana hai).
+- 75 provider files — lekin 2 generic adapters (`openai-compatible`,
+  `anthropic-compatible`) se 80% cover hote hain. Mark Engine ne yehi
+  tareeqa apnaya hai.
+- Loop: prompt → tool calls → execute → observe, SSE par live events,
+  permission gates, subagents, compaction.
+- Seekhne wali cheez: protocol-compatible hona (client ko farq na pare)
+  aur provider abstraction. Na seekhne wali: itna bara TypeScript
+  monorepo mobile par nahi chalta — Dart me dobara likhna zaroori tha.
+
+### Hark Pro (hark.com) — public analysis (code closed hai)
+
+- Do hisse: chat assistant (plan) + Handoff cloud computer (execute).
+- Single-prompt app building ka raaz: frontier model + plan-then-execute
+  + observe-and-fix loop. APK me loop engine nahi hota — server par
+  hota hai. Is liye Mark Engine ka app-builder mode yehi pipeline
+  implement karta hai.
+- Hark open source NAHI hai; Terms me reverse engineering mana hai.
+  Koi code copy nahi kiya gaya — sirf public design seekha gaya hai.
+
+### Study queue (abhi baaqi hai)
+
+- MausBot (Apache 2.0, app + harness GitHub par) — open-source
+  personal agent, loop design parhne ke liye.
+- Cline, Aider, Goose — agent loop ke mukhtalif tareeqe.
+
+## Architecture
+
+```
+Flutter app (chat UI, terminal, projects — maujooda mark-app code)
+        │  HTTP + SSE (127.0.0.1:4096, OpenCode-compatible)
+        ▼
+MarkEngineServer (lib/engine/server/compat_server.dart)
+        │  sessions, events
+        ▼
+AgentLoop ──► ChatProvider (OpenRouter / Groq / ...) ──► LLM API (BYOK)
+   │  ▲
+   │  │  tool calls + results
+   ▼  │
+Tools (read/write/edit/list/search/run_command) + PermissionGate
+   │
+   ▼
+VerifyLoop (analyze/test/build) ──► fail ho to fix karke dobara
+```
+
+### Strict engine (rules bhoolne ka hal)
+
+1. Har request par system prompt + constitution dobara bheja jata hai.
+2. Tool calls JSON Schema se validate hote hain; ghalat call execute
+   nahi hoti — repair hint wapas jata hai.
+3. State machine: plan → execute → verify → done. Koi phase skip
+   nahi hota.
+4. Compaction ke baad constitution dobara inject hota hai.
+5. Permission gate: khatarnak tools par user approval.
+6. Verify loop: kaam tab khatam jab checks pass hon.
+
+### Muse jaisa behavior (Constitution me encoded)
+
+- Read before write, verify before claim.
+- Plan multi-step work, one change at a time.
+- Never drop work; ask only when blocked.
+- Say what you do not know; keep secrets secret.
+- Design tokens istemal karo; Lucide icons only.
+
+## Design system — Astryx
+
+Meta Astryx (MIT, React 19 + StyleX, 150+ components, 7+ themes,
+CLI + MCP, beta) ke components Flutter me nahi chalte. Is liye:
+
+- Flutter apps: Astryx foundations (token categories, light/dark
+  stops, 8 themes) ka halka port — sirf data, koi dependency nahi
+  (`lib/engine/design/design_tokens.dart`).
+- React-web apps: agent Astryx components istemal karta hai
+  (`@astryxdesign/core`).
+- App builder har output me tokens lagata hai — isi se design
+  consistent aur achhi hoti hai.
+
+## Phases
+
+- [x] Phase 0 — Study (OpenCode source, providers, Hark public).
+- [x] Phase 1 — Engine v1: loop, strict rules, providers (OpenRouter
+  + OpenAI-compatible catalog), tools, verify loop, memory, design
+  tokens, app builder, compat server. Tests shaamil.
+- [ ] Phase 2 — Wiring: engine selector se app me Mark Engine on/off;
+  proot command runner (mobile shell tools); Anthropic + Gemini native
+  adapters; baaqi providers.
+- [ ] Phase 3 — Media tools (image/video generation) engine me;
+  subagents; MCP client; visual verify (screenshot → critique → fix).
+- [ ] Phase 4 — APK me engine default; OpenCode binary hatao; Linux +
+  Windows desktop (native runner, Ollama local models).
+
+## Free providers (Nov 2026 check)
+
+| Provider | Free tier | Note |
+|---|---|---|
+| OpenRouter `:free` | 20/min, 50/day ($10 credits par 1,000/day) | List badalti hai |
+| Groq | 30/min, 1,000/day, 200K tokens/day | Token cap asal ceiling |
+| Gemini API | Flash ~20/day | Practically band |
+| Ollama (local) | Unlimited, offline | Desktop par |
+| OpenCode Zen free | Generous, lekin OpenCode-only + limited-time | Mark istemal nahi karta |
+
+Free tiers churn hote hain — engine kisi ek par depend nahi karta.

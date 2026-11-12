@@ -1,0 +1,11 @@
+Mui
+Copyright (c) 2026 Aorigoon. All rights reserved.
+
+This repository contains the source code of the Mui Android app. Unless a file
+or directory states otherwise, the code in this repository is the property of
+Aorigoon and is not licensed for redistribution.
+
+Mui bundles or downloads third-party software that is distributed under its own
+licenses (MIT, GPL-2.0, LGPL-3.0 and others). Those components remain under
+their original licenses; see THIRD_PARTY_NOTICES.md and the license files in
+third_party/.
