@@ -65,7 +65,11 @@ flutter:
           weight: 700
   assets:
     - assets/proot
-    - assets/ubuntu-rootfs.tar.gz
+    # NOTE: .gz naam mat do — Flutter 3.50 build me .gz assets ko gunzip karke
+    # .gz hata deta hai (APK me .tar ban jata hai) jab ke manifest .tar.gz
+    # maangta hai, is liye setup fail hota hai. Andar ka content abhi bhi
+    # gzipped tar hai, sirf naam .bin hai.
+    - assets/ubuntu-rootfs.tar.bin
     - assets/libtalloc.so.2
     - assets/libandroid-shmem.so
     - assets/loader

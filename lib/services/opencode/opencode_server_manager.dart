@@ -104,8 +104,11 @@ class OpenCodeServerManager extends ChangeNotifier {
     'assets/opencode/markvideo.py': '.config/opencode/media/markvideo.py',
     // Video helpers used by the markvideo scenes and the built-in Video tools.
     'assets/opencode/media/markmap.py': '.config/opencode/media/markmap.py',
-    'assets/opencode/media/markmap_world.json.gz': '.config/opencode/media/markmap_world.json.gz',
-    'assets/opencode/media/markmap_cities.json.gz': '.config/opencode/media/markmap_cities.json.gz',
+    // Source .bin hai (.gz nahi) — Flutter 3.50 .gz assets ko build me
+    // gunzip kar deta hai. Destination .json.gz hi rehta hai (markmap.py
+    // gzip.open se parhta hai), bytes wohi gzipped hain.
+    'assets/opencode/media/markmap_world.json.bin': '.config/opencode/media/markmap_world.json.gz',
+    'assets/opencode/media/markmap_cities.json.bin': '.config/opencode/media/markmap_cities.json.gz',
     'assets/opencode/media/markarticle.py': '.config/opencode/media/markarticle.py',
     'assets/opencode/media/markplan.py': '.config/opencode/media/markplan.py',
     'assets/opencode/media/markremote.py': '.config/opencode/media/markremote.py',
@@ -508,8 +511,9 @@ class OpenCodeServerManager extends ChangeNotifier {
       try {
         final file = File('${env.homePath}/${entry.value}');
         await file.parent.create(recursive: true);
-        if (entry.key.endsWith('.gz')) {
-          // Map data: binary, copied as bytes.
+        if (entry.value.endsWith('.gz')) {
+          // Map data: binary, copied as bytes. (Destination se check karte
+          // hain — source asset ka naam ab .bin hai, .gz nahi.)
           final bytes = await rootBundle.load(entry.key);
           await file.writeAsBytes(bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes));
         } else {

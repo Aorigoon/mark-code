@@ -63,7 +63,7 @@ assets/
   mascot/                        mui.png (main mascot image)
   opencode/ui_card.ts            custom OpenCode tool copied to ~/.config/opencode/tools/ui_card.ts
   proot, loader*, *.so           proot runtime
-  ubuntu-rootfs.tar.gz           Ubuntu rootfs extracted on first launch
+  ubuntu-rootfs.tar.bin          Ubuntu rootfs (gzipped tar, .bin naam — Flutter 3.50 .gz assets ko gunzip kar deta hai), extracted on first launch
 third_party/opencode/            MIT license of OpenCode
 LICENSE, THIRD_PARTY_NOTICES.md  project license + third-party notices
 android_overrides/               MainActivity: pinShortcut on `termoox/app_icon`, device stats on `termoox/system`

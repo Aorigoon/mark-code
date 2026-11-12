@@ -79,7 +79,11 @@ class BootstrapService {
   }
 
   static Future<void> _extractRootfs(String base, Directory rootfsDir) async {
-    final archiveData = await rootBundle.load('assets/ubuntu-rootfs.tar.gz');
+    // Asset ka naam .tar.bin hai (.gz nahi) — Flutter 3.50 .gz assets ko
+    // build me gunzip kar deta hai, jis se ye load fail hota tha. Bytes
+    // abhi bhi gzipped tar hain, is liye temp file ka naam .tar.gz hai
+    // (tar content dekh kar khud pehchan leta hai).
+    final archiveData = await rootBundle.load('assets/ubuntu-rootfs.tar.bin');
     final archiveFile = File('$base/ubuntu-rootfs.tar.gz');
     await archiveFile.writeAsBytes(archiveData.buffer.asUint8List());
     await rootfsDir.create();
