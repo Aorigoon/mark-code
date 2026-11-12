@@ -21,12 +21,16 @@ jobs:
         python3 tool/configure_android.py
 
     - name: Signing (Mark release key from repo secrets, so updates install over the old app)
-      if: ${{ secrets.MARK_KEYSTORE_B64 != '' }}
       env:
         MARK_KEYSTORE_B64: ${{ secrets.MARK_KEYSTORE_B64 }}
         MARK_STORE_PASSWORD: ${{ secrets.MARK_STORE_PASSWORD }}
         MARK_KEY_PASSWORD: ${{ secrets.MARK_KEY_PASSWORD }}
       run: |
+        # secrets context step `if:` me allowed nahi hai, is liye check shell ke andar hai.
+        if [ -z "$MARK_KEYSTORE_B64" ]; then
+          echo "No signing secrets in this repo — skipping release signing (debug APK will be built)."
+          exit 0
+        fi
         echo "$MARK_KEYSTORE_B64" | base64 -d > android/mark-release.jks
         printf 'storeFile=../mark-release.jks\nstorePassword=%s\nkeyAlias=mark\nkeyPassword=%s\n' "$MARK_STORE_PASSWORD" "$MARK_KEY_PASSWORD" > android/key.properties
         cat >> android/app/build.gradle.kts <<'GRADLE'
@@ -64,7 +68,6 @@ jobs:
           flutter build apk --debug --target-platform android-arm64 --dart-define=GITHUB_OAUTH_CLIENT_ID=${{ vars.GITHUB_OAUTH_CLIENT_ID }}
           APK=build/app/outputs/flutter-apk/app-debug.apk
         fi
-        echo "APK_PATH=$APK" >> $GITHUB_ENV
         keytool -printcert -jarfile "$APK" || true
         # R8 must be off: plugin class names must survive in classes.dex.
         unzip -p "$APK" 'classes*.dex' > /tmp/all.dex
@@ -84,7 +87,7 @@ jobs:
       uses: softprops/action-gh-release@v2
       with:
         tag_name: latest
-        files: ${{ env.APK_PATH }}
+        files: build/app/outputs/flutter-apk/app-*.apk
         name: Mark Code - Latest Build
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
