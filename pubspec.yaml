@@ -108,6 +108,7 @@ flutter:
     - assets/opencode/tools/video/kaggle-render/
     - assets/opencode/skills/youtube/
     - assets/opencode/skills/tool-maker/
+    - assets/opencode/skills/mcp-server/
     - assets/legal/
     - third_party/opencode/LICENSE
     - third_party/geist/LICENSE
