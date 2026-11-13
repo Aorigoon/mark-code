@@ -186,13 +186,126 @@ CLI + MCP, beta) ke components Flutter me nahi chalte. Is liye:
   parallel tools, question tool (client UI chahiye), subagents,
   snapshots, prompt caching, resource permissions. Version 1.43.5+143.
   67 engine tests.
+- [x] Phase 1.11 — OpenCode-style ask_user (2026-11-13): naya `ask_user`
+  tool (input {question, detail?, options: [{label, description?,
+  style?, mode?}]}; options normalize + JSON output taake client card
+  normalize shuda version se render kare; khaali sawal fail). Loop
+  ask_user ke baad turn `waiting_user` par khatam karta hai — model
+  apne sawal ka jawab khud nahi de sakta; client ka purana AskUserCard
+  + answerAsk + watchdog exclusion bina kisi client change ke kaam
+  karte hain. Constitution: 'Ask with the tool' rule. AppBuilder
+  waiting_user par verify skip karta hai (awaitingUser, server is ko
+  done samajhta hai). Khaali jawab par ek dafa nudge (cap 1) — run
+  beech me chup-chaap rukne ka fix (v10 me expense tracker run
+  write_file error ke baad isi tarah ruka tha). Path error ab workspace
+  + sahi forms ke saath. (2) **Continuation routing**: "continue" /
+  "live link do" / "preview dikhao" jaise turn bhi AppBuilder se
+  guzarte hain (verify ke saath) jab history me app-build request ho —
+  asal request brief ke liye history se li jati hai
+  (`isAppBuildContinuation` / `originalBuildRequest`). (3) **Live
+  preview**: naya `start_server` tool + `PreviewServer` (ephemeral
+  localhost port par workspace ki static files serve karta hai,
+  traversal guard ke saath) — client ka purana live preview card
+  (WebView) is ke output se khud khul jata hai, koi client change
+  nahi. Constitution: 'Act, don\'t announce' + 'Preview, no deploy
+  promise' rules. (4) **Parallel runs**: beech me message aane par
+  doosra run parallel chalta hai (pehla kaam jaari rehta hai) —
+  `_activeRuns` ab list hai, idle tabhi jab aakhri run khatam ho,
+  abort saare runs rokta hai; composer me busy me bhi Send dikhta
+  hai (Stop ke saath). (5) **connect_provider tool**: client ka
+  purana ProviderConnectCard (key field + Connect) engine se
+  chalta hai — tool ChatBridge file ka intezar karta hai (10 min,
+  `timeoutOverride`), pehle se connected ho to foran wapas.
+  Constitution: 'Connect' rule. (6) **Clean UI**: run chalte hue
+  steps inline nahi — sirf jawab + chhoti chip (chal raha command
+  + count); tap par Commands page (live list, har row se StepPage).
+  (7) **OpenCode tools port**: purane assets/opencode .ts tools engine
+  me laaye — browser (app ke 4097 bridge se, open/read/click/type/
+  type_secret/capture_secret/scroll/back/wait/handoff; sessionId se
+  ownership), request_secret (secrets.env check + bridge wait, login
+  ko dono fields), verify_prompt (number/approve/code, bridge wait),
+  schedule_task (validation + bridge wait + mirror), send_file,
+  show_card, ui_card, wikipedia (free, no key), set_watchdog
+  (watchdog.json likhta hai, client har ~9s parhta hai). Shared
+  bridge helpers: bridgeSlug, readBridgeAnswer, prootRootFromBridge.
+  Constitution: Browser, Secrets, Files-aur-links rules. (8) **Self-
+  update + restart**: add_provider tool (custom OpenAI-compatible
+  provider — file `<proot-root>/.mark/custom_providers.json` me,
+  CustomProviders.load/upsert/remove; key `{secret:NAME}` ya literal
+  (SecretStore me encrypted, kabhi output me nahi); remove bhi) +
+  ProviderRegistry.build pehle custom dekhta hai (NOTE: registry
+  regenerate karo to ye merge wapas lagana) + server start/dispose
+  par load + catalog/auth me custom shamil + POST /instance/dispose
+  (pehle tha hi nahi — reload flag lagta tha lekin server kuch nahi
+  karta tha) + restart_engine tool (reload-engine flag chhoota hai;
+  ChatBridge jab koi chat busy nahi hoti tab dispose call karta hai).
+  ToolContext.saveSecret callback (engine_selector → SecretStore).
+  Constitution: Self-update rule. (9) **Subagents + safety alarms**:
+  task tool (OpenCode shakal: description + prompt; nested AgentLoop,
+  15 steps, apni provider instance via providerFactory, depth 1 —
+  nested loop ko factory nahi milti; subagentTools() me interactive
+  aur self-mutating tools nahi) + loop me parallel tasks (ek step ki
+  saari calls task hon to Future.wait se parallel; result events me
+  callId aa gaya, server parts ko call id se map karta hai — naam se
+  nahi) + wake_alarms tool (set/clear; bridge req file + 40s response
+  wait, warna queued; sessionId + guest dir bhejta hai). truncateWithFile
+  ka naam ab call id se (parallel calls takraayein nahi). Constitution:
+  Subagents + Safety alarms rules.
+- [x] Phase 1.11f — Modes + skills + custom tools + MCP + media
+  (2026-11-13, Zain: "saare"): Modes — client prompt ke saath `agent`
+  bhejta hai (chat/search/app-dev/website/media/plan + 11 built-in
+  agents); ModeConfig (modes/mode_config.dart) hidayat + tool filter +
+  AppBuilder platform (website → react-web) + allowsBuilding gate
+  (read-only/talk-only modes me AppBuilder band). Skills —
+  SKILL.md loader (skills/skill_loader.dart) + use_skill tool + skill
+  list system prompt me. Custom tools — mark_tools port
+  (list/read/create/delete; TOOL.md + scripts; .builtin.json se
+  built-in block). MCP — asli Streamable HTTP client
+  (mcp/mcp_client.dart: initialize → tools/list → tools/call, JSON +
+  SSE, Mcp-Session-Id) + McpManager (parallel connect, per-server
+  status) + mcp_<server>_<tool> dynamic tools + GET /mcp (asal
+  status) + POST /mcp (live add) + POST /mcp/:name/disconnect +
+  add_mcp tool ({secret:NAME} resolve karke config likhta hai).
+  Local (stdio) servers supported NAHI (phone par node nahi) —
+  status me "unsupported". Media — generate_image (Imagen 4) +
+  generate_video (Veo 3 fast, polling, 12 min timeout) tools;
+  GEMINI_API_KEY getSecret callback se (SecretStore); outputs
+  workspace/media/ me. Constitution: Modes + Skills + Custom tools +
+  MCP + Media rules. Version 1.43.6+144. 111 engine tests.
+- [x] Phase 1.11g — Self-creation: agents + MCP servers (2026-11-13,
+  Zain: "AI khud code/agent/tool/MCP server banaye"; OpenCode ka
+  source analyze karke hamara khud likha — copy nahi): custom agents
+  — .md files (agents/ dir; frontmatter description/mode/permission
+  + body; permission OpenCode tool names se map hoti hai;
+  CustomAgents store, server start + dispose par load; ModeConfig
+  fallback; built-in names override nahi hote) + create_agent tool
+  + GET /agent asal list (built-in + custom). MCP server banana —
+  mcp-server skill (SKILL.md + template_server.py, Python stdlib
+  HTTP server, template live verify: initialize/list/call OK) +
+  add_mcp se connect; server sirf proot chalne tak zinda rehta hai.
+  Tools banana pehle se tha (mark_tools + tool-maker skill); code
+  banana pehle se tha (write/edit/AppBuilder). Version 1.43.6+144.
+  117 engine tests.
+- [x] Phase 1.11h — Custom MCP user flow (2026-11-13, Zain: "bas
+  naam + URL + token, JSON me store"): engine ka /mcp jawab
+  OpenCode ki shakal se match nahi karta tha (POST `{ok, server}`
+  deta tha, status `connected (N tools)` hota tha) — McpService.add
+  is liye kabhi connected nahi manta aur config kabhi save nahi
+  hoti. Fix: status sirf `connected`/`failed`/`disabled` (error
+  alag field me), POST /mcp status map wapas deta hai, `enabled:
+  false` respect hota hai (toggle kaam karta hai). Sheet remote-only
+  (local tab hata diya — phone par chal hi nahi sakta), Access
+  token ka alag field (Bearer header banta hai), URL validation.
+  Version 1.43.6+144. 119 engine tests.
 - [ ] Phase 2 — Wiring: engine selector se app me Mark Engine on/off;
   proot command runner (mobile shell tools); native adapters: Anthropic,
   Gemini, Bedrock (SigV4), Azure, Vertex, Cloudflare x2, AISDK x7,
   Anthropic-compatible x3; OAuth flows (ChatGPT, Claude Agent);
   template-URL providers ka setup (Databricks, Neon, ...).
-- [ ] Phase 3 — Media tools (image/video generation) engine me;
-  subagents; MCP client; visual verify (screenshot → critique → fix).
+- [ ] Phase 3 — Visual verify (screenshot → critique → fix);
+  local (stdio) MCP servers (proot me node chahiye — bada kaam);
+  general parallel tool execution (abhi sirf all-task steps
+  parallel hain).
 - [ ] Phase 4 — APK me engine default; OpenCode binary hatao; Linux +
   Windows desktop (native runner, Ollama local models).
 

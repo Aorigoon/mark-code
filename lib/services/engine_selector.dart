@@ -225,9 +225,32 @@ class EngineSupervisor extends ChangeNotifier {
         // Support dir na mile to purana behaviour (memory only).
       }
       final config = const EngineConfig(workspaceDir: '/root/projects');
+      // Custom providers ki file ka host path — bootstrap single-flight
+      // hai, is liye yahan pehle se karna sasta hai.
+      String? customProvidersPath;
+      String? mcpConfigPath;
+      String? agentsDir;
+      try {
+        final env = await BootstrapService.bootstrap();
+        customProvidersPath = ProotRunner.hostPath(
+          env,
+          '/root/.mark/custom_providers.json',
+        );
+        mcpConfigPath = ProotRunner.hostPath(
+          env,
+          '/root/.config/opencode/opencode.json',
+        );
+        agentsDir = ProotRunner.hostPath(
+          env,
+          '/root/.config/opencode/agents',
+        );
+      } catch (_) {}
       final server = MarkEngineServer(
         config: config,
         sessionsFile: sessionsFile,
+        customProvidersPath: customProvidersPath,
+        mcpConfigPath: mcpConfigPath,
+        agentsDir: agentsDir,
         keyProvider: (providerId) async {
           await SecretStore.instance.load();
           return SecretStore.instance.valueOf(
@@ -252,6 +275,22 @@ class EngineSupervisor extends ChangeNotifier {
             workspaceDir: hostDir,
             guestWorkspaceDir: guestDir,
             runner: ProotCommandRunner(),
+            bridgeDir: ProotRunner.hostPath(env, '/root/.mui/bridge'),
+            isProviderConnected: (providerId) async {
+              await SecretStore.instance.load();
+              final key = SecretStore.instance.valueOf(
+                '${providerId.toUpperCase()}_API_KEY',
+              );
+              return key != null && key.isNotEmpty;
+            },
+            saveSecret: (name, value) async {
+              await SecretStore.instance.load();
+              await SecretStore.instance.save(name, value);
+            },
+            getSecret: (name) async {
+              await SecretStore.instance.load();
+              return SecretStore.instance.valueOf(name);
+            },
           );
         },
       );

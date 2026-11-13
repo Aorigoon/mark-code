@@ -8,11 +8,18 @@ import 'package:termoox/engine/engine_config.dart';
 import 'package:termoox/engine/loop/agent_loop.dart';
 import 'package:termoox/engine/loop/state_machine.dart' as sm;
 import 'package:termoox/engine/loop/tool_call_validator.dart';
+import 'package:termoox/engine/mcp/mcp_client.dart';
+import 'package:termoox/engine/mcp/mcp_tools.dart';
+import 'package:termoox/engine/modes/agent_loader.dart';
+import 'package:termoox/engine/modes/mode_config.dart';
+import 'package:termoox/engine/skills/skill_loader.dart';
+import 'package:termoox/engine/providers/custom_providers.dart';
 import 'package:termoox/engine/providers/models_dev.dart';
 import 'package:termoox/engine/providers/openai_compatible.dart';
 import 'package:termoox/engine/providers/provider.dart';
 import 'package:termoox/engine/providers/registry.dart';
 import 'package:termoox/engine/server/compat_server.dart';
+import 'package:termoox/engine/server/preview_server.dart';
 import 'package:termoox/engine/tools/builtin_tools.dart';
 import 'package:termoox/engine/tools/command_runner.dart';
 import 'package:termoox/engine/tools/tool.dart';
@@ -1904,6 +1911,1838 @@ void main() {
       expect(res.output, isNot(contains('bar')));
     });
   });
+
+  group('ask_user + khaali jawab', () {
+    ToolContext testCtx() =>
+        ToolContext(workspaceDir: '/tmp', runner: NativeCommandRunner());
+
+    test('ask_user options normalize karke JSON output deta hai', () async {
+      final tool = AskUserTool();
+      final res = await tool.execute({
+        'question': 'Theme kaisa ho?',
+        'options': [
+          'dark',
+          {'label': 'light', 'description': 'Roshan'},
+        ],
+      }, testCtx());
+      expect(res.ok, isTrue);
+      final j = jsonDecode(res.output) as Map<String, Object?>;
+      expect(j['question'], 'Theme kaisa ho?');
+      final opts = j['options'] as List;
+      expect(opts, hasLength(2));
+      expect((opts[0] as Map)['label'], 'dark');
+      expect((opts[1] as Map)['description'], 'Roshan');
+    });
+
+    test('ask_user khaali sawal par fail hota hai', () async {
+      final res = await AskUserTool().execute({
+        'question': '   ',
+      }, testCtx());
+      expect(res.ok, isFalse);
+    });
+
+    test('ask_user ke baad loop waiting_user par turn khatam karta hai',
+        () async {
+      var calls = 0;
+      final provider = _ScriptedProvider((call) async* {
+        calls = call;
+        // Pehli call me ask_user, doosri kabhi nahi aani chahiye.
+        yield const ChatDelta(
+          toolCall: ToolCall(
+            id: 'c1',
+            name: 'ask_user',
+            argumentsJson: '{"question":"Platform?","options":[{"label":"web"}]}',
+          ),
+        );
+      });
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: [AskUserTool()],
+        toolContext: testCtx(),
+      );
+      final result = await loop.run(systemPrompt: 'sys', history: const []);
+      expect(result.finishReason, 'waiting_user');
+      expect(calls, 1);
+    });
+
+    test('khaali jawab par loop ek dafa dobara poochhta hai', () async {
+      var calls = 0;
+      final provider = _ScriptedProvider((call) async* {
+        calls = call;
+        if (call == 1) {
+          yield const ChatDelta(text: '');
+        } else {
+          yield const ChatDelta(text: 'asal jawab');
+        }
+      });
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+      );
+      final result = await loop.run(systemPrompt: 'sys', history: const []);
+      expect(result.finishReason, 'done');
+      expect(result.text, 'asal jawab');
+      expect(calls, 2);
+    });
+
+    test('do khaali jawab ke baad turn khatam ho jata hai', () async {
+      var calls = 0;
+      final provider = _ScriptedProvider((call) async* {
+        calls = call;
+        yield const ChatDelta(text: '');
+      });
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+      );
+      final result = await loop.run(systemPrompt: 'sys', history: const []);
+      expect(result.finishReason, 'done');
+      expect(calls, 2);
+    });
+  });
+
+  group('preview + continuation', () {
+    test('start_server index.html serve karta hai, dobara wahi URL', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-preview-');
+      try {
+        await File('${dir.path}/index.html').writeAsString('<h1>hi</h1>');
+        final ctx = ToolContext(
+          workspaceDir: dir.path,
+          runner: NativeCommandRunner(),
+        );
+        final res = await StartServerTool().execute({}, ctx);
+        expect(res.ok, isTrue);
+        final j = jsonDecode(res.output) as Map<String, Object?>;
+        expect(j['responding'], isTrue);
+        final url = j['url'] as String;
+        expect(url, startsWith('http://127.0.0.1:'));
+        // Dobara call — wahi server, wahi URL.
+        final res2 = await StartServerTool().execute({}, ctx);
+        expect((jsonDecode(res2.output) as Map)['url'], url);
+        // Asal HTTP GET — index.html milti hai, missing 404, traversal 403.
+        final client = HttpClient();
+        try {
+          final r1 = await client.getUrl(Uri.parse(url));
+          final resp1 = await r1.close();
+          expect(resp1.statusCode, 200);
+          expect(await resp1.transform(utf8.decoder).join(), '<h1>hi</h1>');
+          final r2 = await client.getUrl(Uri.parse('${url}nahi-hai.html'));
+          expect((await r2.close()).statusCode, 404);
+        } finally {
+          client.close();
+        }
+        // Traversal: HttpServer .. normalize kar deta hai — bahar ki
+        // file kabhi serve nahi hoti (404, safe).
+        final port = Uri.parse(url).port;
+        final sock = await Socket.connect('127.0.0.1', port);
+        sock.write(
+          'GET /%2e%2e/%2e%2e/etc/passwd HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n',
+        );
+        await sock.flush();
+        final raw = await sock.map(utf8.decode).join();
+        await sock.close();
+        expect(raw, contains('404'));
+        expect(raw, isNot(contains('root:')));
+      } finally {
+        await PreviewServer.stopAll();
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('preview resolve: bahar ka path null, andar ka resolve', () {
+      expect(PreviewServer.resolve('/a/b', '/index.html'), '/a/b/index.html');
+      expect(
+        PreviewServer.resolve('/a/b', '/sub/../index.html'),
+        '/a/b/index.html',
+      );
+      expect(PreviewServer.resolve('/a/b', '/../etc/passwd'), isNull);
+      expect(PreviewServer.resolve('/a/b', '/../../etc/passwd'), isNull);
+      expect(PreviewServer.resolve('/a/b', '/'), '/a/b/index.html');
+    });
+
+    test('start_server index.html ke baghair fail hota hai', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-preview-');
+      try {
+        final ctx = ToolContext(
+          workspaceDir: dir.path,
+          runner: NativeCommandRunner(),
+        );
+        final res = await StartServerTool().execute({}, ctx);
+        expect(res.ok, isFalse);
+        expect(res.error, contains('index.html'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('connect_provider pehle se connected ho to foran wapas', () async {
+      final ctx = ToolContext(
+        workspaceDir: '/tmp',
+        runner: NativeCommandRunner(),
+        isProviderConnected: (_) async => true,
+      );
+      final res = await ConnectProviderTool().execute(
+        {'provider': 'groq', 'reason': 'test'},
+        ctx,
+      );
+      expect(res.ok, isTrue);
+      expect(res.output, contains('pehle se connected'));
+    });
+
+    test('connect_provider bridge file ka connected jawab leta hai', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-bridge-');
+      try {
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: dir.path,
+          isProviderConnected: (_) async => false,
+        );
+        // User 100ms baad card par Connect dabata hai.
+        unawaited(
+          Future.delayed(const Duration(milliseconds: 100), () async {
+            await File(
+              '${dir.path}/connect_provider-groq.json',
+            ).writeAsString(
+              jsonEncode({
+                'status': 'connected',
+                'ts': DateTime.now().millisecondsSinceEpoch,
+              }),
+            );
+          }),
+        );
+        final res = await ConnectProviderTool().execute(
+          {'provider': 'groq'},
+          ctx,
+        );
+        expect(res.ok, isTrue);
+        expect(res.output, contains('connect ho gaya'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('connect_provider cancelled jawab par fail hota hai', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-bridge-');
+      try {
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: dir.path,
+          isProviderConnected: (_) async => false,
+        );
+        unawaited(
+          Future.delayed(const Duration(milliseconds: 100), () async {
+            await File(
+              '${dir.path}/connect_provider-groq.json',
+            ).writeAsString(
+              jsonEncode({
+                'status': 'cancelled',
+                'ts': DateTime.now().millisecondsSinceEpoch,
+              }),
+            );
+          }),
+        );
+        final res = await ConnectProviderTool().execute(
+          {'provider': 'groq'},
+          ctx,
+        );
+        expect(res.ok, isFalse);
+        expect(res.error, contains('cancel'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('connect_provider purana jawab ignore karta hai', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-bridge-');
+      try {
+        // Purana (1 ghanta pehle ka) connected jawab — ignore hona
+        // chahiye. Tool 10 min wait karega, is liye is test me sirf
+        // ye check karte hain ke foran wapas NAHI aata.
+        await File('${dir.path}/connect_provider-groq.json').writeAsString(
+          jsonEncode({
+            'status': 'connected',
+            'ts': DateTime.now()
+                .subtract(const Duration(hours: 1))
+                .millisecondsSinceEpoch,
+          }),
+        );
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: dir.path,
+          isProviderConnected: (_) async => false,
+        );
+        // 2.5 second me koi jawab nahi aana chahiye (poll 1s ka hai,
+        // purana jawab ignore hota hai).
+        final done = Completer<bool>();
+        unawaited(
+          ConnectProviderTool()
+              .execute({'provider': 'groq'}, ctx)
+              .then((_) => done.complete(true)),
+        );
+        await Future.delayed(const Duration(milliseconds: 2500));
+        expect(done.isCompleted, isFalse);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('connect_provider bridgeDir ke baghair graceful fail', () async {
+      final ctx = ToolContext(
+        workspaceDir: '/tmp',
+        runner: NativeCommandRunner(),
+        isProviderConnected: (_) async => false,
+      );
+      final res = await ConnectProviderTool().execute(
+        {'provider': 'groq'},
+        ctx,
+      );
+      expect(res.ok, isFalse);
+      expect(res.error, contains('Settings'));
+    });
+
+    test('tool timeoutOverride loop ke default ko override karta hai',
+        () async {
+      final provider = _ScriptedProvider((call) async* {
+        if (call == 1) {
+          yield const ChatDelta(
+            toolCall: ToolCall(
+              id: 'c1',
+              name: 'slow_timeout_tool',
+              argumentsJson: '{}',
+            ),
+          );
+        } else {
+          yield const ChatDelta(text: 'baad me');
+        }
+      });
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: [_SlowTimeoutTool()],
+        toolContext: ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+        ),
+      );
+      final sw = Stopwatch()..start();
+      final result = await loop.run(systemPrompt: 'sys', history: const []);
+      sw.stop();
+      // 5s ka tool 1s ke override par timeout hota hai (120s nahi).
+      expect(sw.elapsed.inSeconds, lessThan(5));
+      expect(result.finishReason, 'done');
+      expect(result.text, 'baad me');
+    });
+
+    test('bridgeSlug app ke slug rule jaisa hai', () {
+      expect(bridgeSlug('Morning News Summary'), 'morning-news-summary');
+      expect(bridgeSlug('  STRIPE_SECRET_KEY  '), 'stripe-secret-key');
+      expect(bridgeSlug('!!!'), 'task');
+      expect(bridgeSlug('a' * 100).length, 60);
+    });
+
+    test('readBridgeAnswer sirf taaza jawab deta hai', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-bridge-');
+      try {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        await File('${dir.path}/ask_user-test.json').writeAsString(
+          jsonEncode({'status': 'done', 'ts': now}),
+        );
+        expect(
+          await readBridgeAnswer(dir.path, 'ask_user', 'test', now),
+          isNotNull,
+        );
+        expect(
+          await readBridgeAnswer(
+            dir.path,
+            'ask_user',
+            'test',
+            now + 3600000,
+          ),
+          isNull,
+        );
+        expect(
+          await readBridgeAnswer(dir.path, 'ask_user', 'missing', now),
+          isNull,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('send_file maujood file par ok, missing par fail', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-send-');
+      try {
+        await File('${dir.path}/a.txt').writeAsString('x');
+        final ctx = ToolContext(
+          workspaceDir: dir.path,
+          runner: NativeCommandRunner(),
+        );
+        final ok = await SendFileTool().execute({
+          'paths': ['a.txt'],
+        }, ctx);
+        expect(ok.ok, isTrue);
+        final fail = await SendFileTool().execute({
+          'paths': ['nahi-hai.txt'],
+        }, ctx);
+        expect(fail.ok, isFalse);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('show_card aur ui_card validation', () async {
+      final ctx = ToolContext(
+        workspaceDir: '/tmp',
+        runner: NativeCommandRunner(),
+      );
+      expect(
+        (await ShowCardTool().execute({'url': 'https://example.com'}, ctx))
+            .ok,
+        isTrue,
+      );
+      expect(
+        (await ShowCardTool().execute({'url': 'not-a-url'}, ctx)).ok,
+        isFalse,
+      );
+      expect(
+        (await UiCardTool().execute({'action': 'open_preview'}, ctx)).ok,
+        isFalse,
+      );
+      expect(
+        (await UiCardTool().execute({
+          'action': 'open_preview',
+          'url': 'http://127.0.0.1:8080',
+        }, ctx)).ok,
+        isTrue,
+      );
+      expect(
+        (await UiCardTool().execute({'action': 'kuch-bhi'}, ctx)).ok,
+        isFalse,
+      );
+    });
+
+    test('set_watchdog likhta, merge karta aur reset karta hai', () async {
+      final root = await Directory.systemTemp.createTemp('mark-mui-');
+      try {
+        final bridge = Directory('${root.path}/.mui/bridge')
+          ..createSync(recursive: true);
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: bridge.path,
+        );
+        final res = await SetWatchdogTool().execute({
+          'model_seconds': 300,
+        }, ctx);
+        expect(res.ok, isTrue);
+        final j = jsonDecode(res.output) as Map;
+        expect((j['limits'] as Map)['model_seconds'], 300);
+        expect((j['limits'] as Map)['command_seconds'], 100);
+        final reset = await SetWatchdogTool().execute({'reset': true}, ctx);
+        expect(reset.ok, isTrue);
+        expect(
+          await File('${root.path}/.mui/watchdog.json').exists(),
+          isFalse,
+        );
+      } finally {
+        await root.delete(recursive: true);
+      }
+    });
+
+    test('verify_prompt bridge done par ok JSON deta hai', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-bridge-');
+      try {
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: dir.path,
+        );
+        unawaited(
+          Future.delayed(const Duration(milliseconds: 100), () async {
+            await File(
+              '${dir.path}/verify_prompt-google-number.json',
+            ).writeAsString(
+              jsonEncode({
+                'status': 'done',
+                'ts': DateTime.now().millisecondsSinceEpoch,
+              }),
+            );
+          }),
+        );
+        final res = await VerifyPromptTool().execute({
+          'kind': 'number',
+          'number': '85',
+          'service': 'Google',
+        }, ctx);
+        expect(res.ok, isTrue);
+        expect(
+          (jsonDecode(res.output) as Map)['status'],
+          'done',
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('schedule_task validation + bridge created', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-bridge-');
+      try {
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: dir.path,
+        );
+        expect(
+          (await ScheduleTaskTool().execute({
+            'name': 'Test',
+            'prompt': 'kuch karo',
+            'at': 'kal',
+          }, ctx)).ok,
+          isFalse,
+        );
+        expect(
+          (await ScheduleTaskTool().execute({
+            'name': 'Test',
+            'prompt': 'kuch karo',
+            'repeat': 'daily',
+            'in_minutes': 5,
+          }, ctx)).ok,
+          isFalse,
+        );
+        expect(
+          (await ScheduleTaskTool().execute({
+            'name': 'Test',
+            'prompt': 'kuch karo',
+            'repeat': 'weekly',
+            'at': '09:00',
+          }, ctx)).ok,
+          isFalse,
+        );
+        unawaited(
+          Future.delayed(const Duration(milliseconds: 100), () async {
+            await File('${dir.path}/schedule_task-test.json').writeAsString(
+              jsonEncode({
+                'status': 'created',
+                'id': 's1',
+                'ts': DateTime.now().millisecondsSinceEpoch,
+              }),
+            );
+          }),
+        );
+        final res = await ScheduleTaskTool().execute({
+          'name': 'Test',
+          'prompt': 'kuch karo',
+          'at': '09:00',
+        }, ctx);
+        expect(res.ok, isTrue);
+        expect((jsonDecode(res.output) as Map)['created'], isTrue);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('request_secret login ko dono fields mangta hai', () async {
+      final root = await Directory.systemTemp.createTemp('mark-mui-');
+      try {
+        final bridge = Directory('${root.path}/.mui/bridge')
+          ..createSync(recursive: true);
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: bridge.path,
+        );
+        final fail = await RequestSecretTool().execute({
+          'name': 'GOOGLE_PASSWORD',
+        }, ctx);
+        expect(fail.ok, isFalse);
+        expect(fail.error, contains('dono values'));
+      } finally {
+        await root.delete(recursive: true);
+      }
+    });
+
+    test('request_secret pehle se saved secret par foran ok', () async {
+      final root = await Directory.systemTemp.createTemp('mark-mui-');
+      try {
+        final bridge = Directory('${root.path}/.mui/bridge')
+          ..createSync(recursive: true);
+        final mark = Directory('${root.path}/.mark')..createSync();
+        await File('${mark.path}/secrets.env').writeAsString(
+          'export TEST_KEY=xyz\n',
+        );
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: bridge.path,
+        );
+        final res = await RequestSecretTool().execute({
+          'name': 'TEST_KEY',
+        }, ctx);
+        expect(res.ok, isTrue);
+        expect((jsonDecode(res.output) as Map)['saved'], isTrue);
+      } finally {
+        await root.delete(recursive: true);
+      }
+    });
+
+    test('browser tool stub bridge se baat karta hai', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final old = BrowserTool.baseUrl;
+      BrowserTool.baseUrl =
+          'http://${server.address.host}:${server.port}';
+      try {
+        server.listen((req) async {
+          final body = await utf8.decoder.bind(req).join();
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(
+            jsonEncode({'echo': req.uri.path, 'got': jsonDecode(body)}),
+          );
+          await req.response.close();
+        });
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          sessionId: 's-1',
+        );
+        final res = await BrowserTool().execute({
+          'action': 'read',
+        }, ctx);
+        expect(res.ok, isTrue);
+        final j = jsonDecode(res.output) as Map;
+        expect(j['echo'], '/read');
+        expect((j['got'] as Map)['_session'], 's-1');
+        expect(
+          (await BrowserTool().execute({'action': 'fly'}, ctx)).ok,
+          isFalse,
+        );
+      } finally {
+        BrowserTool.baseUrl = old;
+        await server.close();
+      }
+    });
+
+    test('wikipedia tool stub se search karta hai', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final old = WikipediaTool.baseUrl;
+      WikipediaTool.baseUrl =
+          'http://${server.address.host}:${server.port}';
+      try {
+        server.listen((req) async {
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(
+            jsonEncode({
+              'query': {
+                'search': [
+                  {'title': 'Lahore', 'snippet': 'City in <b>Pakistan</b>'},
+                ],
+              },
+            }),
+          );
+          await req.response.close();
+        });
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+        );
+        final res = await WikipediaTool().execute({
+          'action': 'search',
+          'query': 'Lahore',
+        }, ctx);
+        expect(res.ok, isTrue);
+        expect(res.output, contains('Lahore'));
+        expect(res.output, isNot(contains('<b>')));
+      } finally {
+        WikipediaTool.baseUrl = old;
+        await server.close();
+      }
+    });
+
+    test('CustomProviders load/upsert/remove round-trip', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-custom-');
+      try {
+        final file = '${dir.path}/custom_providers.json';
+        await CustomProviders.upsert(file, {
+          'id': 'modal-qwen',
+          'label': 'Modal Qwen',
+          'baseUrl': 'https://example.com/v1',
+          'keyEnv': 'MODAL_QWEN_API_KEY',
+          'models': ['qwen2.5-7b'],
+        });
+        expect(CustomProviders.byId('modal-qwen')?.label, 'Modal Qwen');
+        expect(CustomProviders.modelsFor('modal-qwen'), ['qwen2.5-7b']);
+        expect(CustomProviders.keyEnvFor('modal-qwen'), 'MODAL_QWEN_API_KEY');
+        // Dobara load (dispose jaisa) — file se wapas aata hai.
+        CustomProviders.clearForTest();
+        await CustomProviders.load(file);
+        expect(CustomProviders.byId('modal-qwen'), isNotNull);
+        expect(await CustomProviders.remove(file, 'modal-qwen'), isTrue);
+        expect(CustomProviders.byId('modal-qwen'), isNull);
+        expect(await CustomProviders.remove(file, 'modal-qwen'), isFalse);
+      } finally {
+        CustomProviders.clearForTest();
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('ProviderRegistry.build custom provider ko chalata hai', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-custom-');
+      try {
+        final file = '${dir.path}/custom_providers.json';
+        await CustomProviders.upsert(file, {
+          'id': 'modal-qwen',
+          'label': 'Modal Qwen',
+          'baseUrl': 'https://example.com/v1',
+          'keyEnv': 'MODAL_QWEN_API_KEY',
+          'models': ['qwen2.5-7b'],
+        });
+        final p = ProviderRegistry.build(
+          providerId: 'modal-qwen',
+          apiKey: 'test-key',
+        );
+        expect(p, isA<OpenAICompatibleProvider>());
+        expect(
+          () => ProviderRegistry.build(providerId: 'nahi-hai', apiKey: 'x'),
+          throwsA(isA<ProviderException>()),
+        );
+      } finally {
+        CustomProviders.clearForTest();
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('add_provider key save karta hai, file likhta hai, flag chhoota hai',
+        () async {
+      final root = await Directory.systemTemp.createTemp('mark-mui-');
+      try {
+        final bridge = Directory('${root.path}/.mui/bridge')
+          ..createSync(recursive: true);
+        final saved = <String, String>{};
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: bridge.path,
+          saveSecret: (name, value) async {
+            saved[name] = value;
+          },
+        );
+        final res = await AddProviderTool().execute({
+          'id': 'modal-qwen',
+          'name': 'Modal Qwen',
+          'baseUrl': 'https://example.com/v1',
+          'api_key': 'sk-secret-123',
+          'models': ['qwen2.5-7b'],
+        }, ctx);
+        expect(res.ok, isTrue);
+        // Key kabhi output me nahi aati.
+        expect(res.output, isNot(contains('sk-secret-123')));
+        expect(saved['MODAL_QWEN_API_KEY'], 'sk-secret-123');
+        expect(CustomProviders.byId('modal-qwen'), isNotNull);
+        expect(
+          await File('${root.path}/.mui/reload-engine').exists(),
+          isTrue,
+        );
+        // Remove.
+        final rm = await AddProviderTool().execute({
+          'id': 'modal-qwen',
+          'remove': true,
+        }, ctx);
+        expect(rm.ok, isTrue);
+        expect(CustomProviders.byId('modal-qwen'), isNull);
+      } finally {
+        CustomProviders.clearForTest();
+        await root.delete(recursive: true);
+      }
+    });
+
+    test('add_provider {secret:NAME} wali key dobara save nahi karta',
+        () async {
+      final root = await Directory.systemTemp.createTemp('mark-mui-');
+      try {
+        final bridge = Directory('${root.path}/.mui/bridge')
+          ..createSync(recursive: true);
+        var saves = 0;
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: bridge.path,
+          saveSecret: (_, _) async {
+            saves++;
+          },
+        );
+        final res = await AddProviderTool().execute({
+          'id': 'modal-qwen',
+          'baseUrl': 'https://example.com/v1',
+          'api_key': '{secret:MY_MODAL_KEY}',
+        }, ctx);
+        expect(res.ok, isTrue);
+        expect(saves, 0);
+        expect(
+          CustomProviders.keyEnvFor('modal-qwen'),
+          'MY_MODAL_KEY',
+        );
+      } finally {
+        CustomProviders.clearForTest();
+        await root.delete(recursive: true);
+      }
+    });
+
+    test('restart_engine reload flag lagata hai', () async {
+      final root = await Directory.systemTemp.createTemp('mark-mui-');
+      try {
+        final bridge = Directory('${root.path}/.mui/bridge')
+          ..createSync(recursive: true);
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: bridge.path,
+        );
+        final res = await RestartEngineTool().execute({}, ctx);
+        expect(res.ok, isTrue);
+        expect(
+          await File('${root.path}/.mui/reload-engine').exists(),
+          isTrue,
+        );
+      } finally {
+        await root.delete(recursive: true);
+      }
+    });
+
+    test('TaskTool subagentRunner se result leta hai', () async {
+      final ctx = ToolContext(
+        workspaceDir: '/tmp',
+        runner: NativeCommandRunner(),
+        subagentRunner: ({required description, required prompt}) async =>
+            'result for $description',
+      );
+      final res = await TaskTool().execute({
+        'description': 'Search X',
+        'prompt': 'X dhoondho',
+      }, ctx);
+      expect(res.ok, isTrue);
+      expect(res.output, contains('Search X'));
+      final noRunner = ToolContext(
+        workspaceDir: '/tmp',
+        runner: NativeCommandRunner(),
+      );
+      expect(
+        (await TaskTool().execute({
+          'description': 'X',
+          'prompt': 'Y',
+        }, noRunner)).ok,
+        isFalse,
+      );
+    });
+
+    test('subagentTools interactive aur self-mutating tools nahi deta', () {
+      final names = subagentTools().map((t) => t.definition.name).toSet();
+      expect(names.contains('task'), isFalse);
+      expect(names.contains('ask_user'), isFalse);
+      expect(names.contains('request_secret'), isFalse);
+      expect(names.contains('add_provider'), isFalse);
+      expect(names.contains('restart_engine'), isFalse);
+      expect(names.contains('read_file'), isTrue);
+      expect(names.contains('run_command'), isTrue);
+      expect(names.contains('wikipedia'), isTrue);
+    });
+
+    test('do task calls ek step me parallel chalte hain', () async {
+      final provider = _ScriptedProvider((call) async* {
+        if (call == 1) {
+          yield const ChatDelta(
+            toolCall: ToolCall(
+              id: 'c1',
+              name: 'task',
+              argumentsJson:
+                  '{"description": "A", "prompt": "pehla kaam"}',
+            ),
+          );
+          yield const ChatDelta(
+            toolCall: ToolCall(
+              id: 'c2',
+              name: 'task',
+              argumentsJson:
+                  '{"description": "B", "prompt": "doosra kaam"}',
+            ),
+          );
+        } else {
+          yield const ChatDelta(text: 'done');
+        }
+      });
+      final resultEvents = <AgentToolResultEvent>[];
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: defaultTools(),
+        toolContext: ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+        ),
+        // Har subagent ko 300ms lagta hai — parallel hon to kul ~300ms,
+        // sequential hon to 600ms+.
+        providerFactory: () => _ScriptedProvider((_) async* {
+          await Future.delayed(const Duration(milliseconds: 300));
+          yield const ChatDelta(text: 'sub done');
+        }),
+      );
+      final sw = Stopwatch()..start();
+      final result = await loop.run(
+        systemPrompt: 'sys',
+        history: const [],
+        onEvent: (e) {
+          if (e is AgentToolResultEvent) resultEvents.add(e);
+        },
+      );
+      sw.stop();
+      expect(result.finishReason, 'done');
+      expect(result.text, 'done');
+      expect(resultEvents.length, 2);
+      // Dono results ki alag call ids (server in se parts map karta hai).
+      expect(resultEvents[0].callId, 'c1');
+      expect(resultEvents[1].callId, 'c2');
+      expect(sw.elapsedMilliseconds, lessThan(550));
+    });
+
+    test('wake_alarms req file likhta hai aur response parhta hai', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-bridge-');
+      try {
+        final ctx = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: dir.path,
+          sessionId: 's-1',
+        );
+        // App 100ms baad response likhti hai.
+        unawaited(
+          Future.delayed(const Duration(milliseconds: 100), () async {
+            final reqs = await dir
+                .list()
+                .where((f) => f.path.contains('wake_alarms-req-'))
+                .toList();
+            expect(reqs, hasLength(1));
+            final req = jsonDecode(
+              await File(reqs.first.path).readAsString(),
+            ) as Map;
+            expect(req['session'], 's-1');
+            expect(req['action'], 'set');
+            final key = req['key'] as String;
+            await File(
+              '${dir.path}/wake_alarms-$key.json',
+            ).writeAsString('{"ok": true, "alarms": 5}');
+          }),
+        );
+        final res = await WakeAlarmsTool().execute({
+          'action': 'set',
+          'estimate_minutes': 60,
+          'task': 'Video finish karo',
+        }, ctx);
+        expect(res.ok, isTrue);
+        expect(res.output, contains('"alarms": 5'));
+        // Validation: set ko estimate + task chahiye.
+        expect(
+          (await WakeAlarmsTool().execute({'action': 'set'}, ctx)).ok,
+          isFalse,
+        );
+        // Session ke baghair nahi.
+        final noSession = ToolContext(
+          workspaceDir: '/tmp',
+          runner: NativeCommandRunner(),
+          bridgeDir: dir.path,
+        );
+        expect(
+          (await WakeAlarmsTool().execute({
+            'action': 'set',
+            'estimate_minutes': 60,
+            'task': 'x',
+          }, noSession)).ok,
+          isFalse,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('continuation: continue/live link build history ke saath', () {
+      final history = [
+        const ChatMessage(
+          role: 'user',
+          content: 'Mujhe expense tracker bana kar do',
+        ),
+        const ChatMessage(role: 'assistant', content: 'Theek hai'),
+      ];
+      expect(
+        MarkEngineServer.isAppBuildContinuation(history, 'continue'),
+        isTrue,
+      );
+      expect(
+        MarkEngineServer.isAppBuildContinuation(history, 'Mujhe live link do'),
+        isTrue,
+      );
+      expect(
+        MarkEngineServer.isAppBuildContinuation(
+          history,
+          'ye code kya karta hai?',
+        ),
+        isFalse,
+      );
+      expect(
+        MarkEngineServer.isAppBuildContinuation(const [], 'continue'),
+        isFalse,
+      );
+      expect(
+        MarkEngineServer.originalBuildRequest(history),
+        'Mujhe expense tracker bana kar do',
+      );
+      expect(
+        MarkEngineServer.originalBuildRequest(const []),
+        isNull,
+      );
+    });
+  });
+
+  group('modes + skills + MCP + media', () {
+    test('ModeConfig: chat/plan/search read-only, website react-web', () {
+      final chat = ModeConfig.forAgent('chat');
+      expect(chat.allowedTools, {'ask_user'});
+      expect(chat.allowsBuilding, isFalse);
+      final plan = ModeConfig.forAgent('plan');
+      expect(plan.allowedTools, isNot(contains('write_file')));
+      expect(plan.allowedTools, isNot(contains('run_command')));
+      expect(plan.allowedTools, contains('read_file'));
+      expect(plan.allowsBuilding, isFalse);
+      final search = ModeConfig.forAgent('search');
+      expect(search.allowedTools,
+          {'browser', 'wikipedia', 'ask_user', 'todo'});
+      final website = ModeConfig.forAgent('website');
+      expect(website.appBuilderPlatform, 'react-web');
+      expect(website.allowsBuilding, isTrue);
+      final auto = ModeConfig.forAgent(null);
+      expect(auto.allowedTools, isNull);
+      expect(auto.allowsBuilding, isTrue);
+      // Filter: plan mode me sirf allowed tools bachte hain.
+      final names = plan
+          .filter<Tool>(defaultTools(), (t) => t.definition.name)
+          .map((t) => t.definition.name)
+          .toSet();
+      expect(names, isNot(contains('write_file')));
+      expect(names, contains('read_file'));
+      expect(names, contains('use_skill'));
+    });
+
+    test('Skill loader: list + read frontmatter se', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-skills-');
+      try {
+        for (final s in ['youtube', 'tool-maker']) {
+          final d = Directory('${dir.path}/$s');
+          await d.create(recursive: true);
+          await File('${d.path}/SKILL.md').writeAsString(
+            '---\nname: $s\ndescription: $s ki hidayat\n---\n# $s\n\nbody\n',
+          );
+        }
+        final skills = await loadSkills(dir.path);
+        expect(skills.map((s) => s.name), ['tool-maker', 'youtube']);
+        expect(skills.first.description, 'tool-maker ki hidayat');
+        expect(
+          await readSkill(dir.path, 'youtube'),
+          contains('# youtube'),
+        );
+        expect(await readSkill(dir.path, 'nahi-hai'), isNull);
+        expect(
+          skillsPromptSection(skills),
+          contains('`youtube`: youtube ki hidayat'),
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('use_skill tool: bridge se skill parhta hai', () async {
+      final root = await Directory.systemTemp.createTemp('mark-skill-tool-');
+      try {
+        final bridge = Directory('${root.path}/.mui/bridge');
+        await bridge.create(recursive: true);
+        final skillDir =
+            Directory('${root.path}/.config/opencode/skills/youtube');
+        await skillDir.create(recursive: true);
+        await File('${skillDir.path}/SKILL.md').writeAsString(
+          '---\nname: youtube\ndescription: Video workflow\n---\n# YouTube\n\nstep 1\n',
+        );
+        final ctx = ToolContext(
+          workspaceDir: root.path,
+          runner: NativeCommandRunner(),
+          bridgeDir: bridge.path,
+        );
+        final ok = await UseSkillTool().execute({'name': 'youtube'}, ctx);
+        expect(ok.ok, isTrue);
+        expect(ok.output, contains('step 1'));
+        final missing = await UseSkillTool().execute(
+          {'name': 'nahi-hai'},
+          ctx,
+        );
+        expect(missing.ok, isFalse);
+        expect(missing.asMessage, contains('youtube'));
+      } finally {
+        await root.delete(recursive: true);
+      }
+    });
+
+    test('mark_tools: list/read/create/delete + built-in block', () async {
+      final root = await Directory.systemTemp.createTemp('mark-tools-');
+      try {
+        final bridge = Directory('${root.path}/.mui/bridge');
+        await bridge.create(recursive: true);
+        final toolsRoot =
+            Directory('${root.path}/.config/opencode/mark-tools');
+        final video = Directory('${toolsRoot.path}/video/meme-maker');
+        await video.create(recursive: true);
+        await File('${video.path}/TOOL.md').writeAsString(
+          '---\nname: meme-maker\ndescription: Meme banao\n---\n# meme-maker\n\nsteps\n',
+        );
+        await File('${toolsRoot.path}/.builtin.json').writeAsString(
+          jsonEncode({
+            'video': ['meme-maker'],
+          }),
+        );
+        final ctx = ToolContext(
+          workspaceDir: root.path,
+          runner: NativeCommandRunner(),
+          bridgeDir: bridge.path,
+        );
+        final tool = MarkToolsTool();
+        final list = await tool.execute({'action': 'list'}, ctx);
+        expect(list.ok, isTrue);
+        final listed = jsonDecode(list.output) as Map;
+        expect((listed['tools'] as List).length, 1);
+        expect(
+          (listed['tools'] as List).first['built_in'],
+          isTrue,
+        );
+        final read = await tool.execute(
+          {'action': 'read', 'name': 'meme-maker'},
+          ctx,
+        );
+        expect(read.ok, isTrue);
+        expect(read.output, contains('steps'));
+        // Built-in delete nahi hota.
+        final delBuiltin = await tool.execute(
+          {'action': 'delete', 'name': 'meme-maker'},
+          ctx,
+        );
+        expect(delBuiltin.ok, isFalse);
+        // Naya tool banao + delete karo.
+        final create = await tool.execute({
+          'action': 'create',
+          'name': 'pdf-merge',
+          'group': 'pdf',
+          'description': 'PDFs joro',
+          'instructions': 'qpdf se joro.',
+          'files': {'merge.py': 'print("hi")'},
+        }, ctx);
+        expect(create.ok, isTrue);
+        expect(
+          await File(
+            '${toolsRoot.path}/pdf/pdf-merge/TOOL.md',
+          ).exists(),
+          isTrue,
+        );
+        expect(
+          await File(
+            '${toolsRoot.path}/pdf/pdf-merge/merge.py',
+          ).exists(),
+          isTrue,
+        );
+        final del = await tool.execute(
+          {'action': 'delete', 'name': 'pdf-merge'},
+          ctx,
+        );
+        expect(del.ok, isTrue);
+        // Built-in naam dobara nahi liya ja sakta.
+        final clash = await tool.execute({
+          'action': 'create',
+          'name': 'meme-maker',
+          'description': 'x',
+          'instructions': 'y',
+        }, ctx);
+        expect(clash.ok, isFalse);
+      } finally {
+        await root.delete(recursive: true);
+      }
+    });
+
+    test('MCP client: JSON + SSE responses, tools/call', () async {
+      // Stub MCP server — tools/list SSE se, baaqi JSON se.
+      final server = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(server.close);
+      var sessionSeen = false;
+      server.listen((req) async {
+        final bodyText = await utf8.decoder.bind(req).join();
+        final body = jsonDecode(bodyText) as Map;
+        final method = body['method'] as String;
+        final id = body['id'];
+        if (req.headers.value('mcp-session-id') == 'sess-1') {
+          sessionSeen = true;
+        }
+        if (method == 'initialize') {
+          req.response.headers.set('Mcp-Session-Id', 'sess-1');
+          req.response.write(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': id,
+              'result': {
+                'protocolVersion': '2025-03-26',
+                'capabilities': {},
+                'serverInfo': {'name': 'stub', 'version': '1'},
+              },
+            }),
+          );
+        } else if (method == 'notifications/initialized') {
+          req.response.statusCode = 202;
+        } else if (method == 'tools/list') {
+          req.response.headers.contentType =
+              ContentType.parse('text/event-stream');
+          req.response.write(
+            'event: message\ndata: ${jsonEncode({
+              'jsonrpc': '2.0',
+              'id': id,
+              'result': {
+                'tools': [
+                  {
+                    'name': 'web_search',
+                    'description': 'Web search',
+                    'inputSchema': {
+                      'type': 'object',
+                      'properties': {
+                        'query': {'type': 'string'},
+                      },
+                      'required': ['query'],
+                    },
+                  },
+                ],
+              },
+            })}\n\n',
+          );
+        } else if (method == 'tools/call') {
+          final params = body['params'] as Map;
+          final args = params['arguments'] as Map;
+          req.response.write(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': id,
+              'result': {
+                'content': [
+                  {'type': 'text', 'text': 'result for ${args['query']}'},
+                ],
+              },
+            }),
+          );
+        } else {
+          req.response.statusCode = 400;
+        }
+        await req.response.close();
+      });
+      final client = McpClient(
+        McpServerConfig(
+          name: 'stub',
+          type: 'remote',
+          url: 'http://127.0.0.1:${server.port}/mcp',
+        ),
+      );
+      try {
+        await client.initialize();
+        expect(client.isInitialized, isTrue);
+        final tools = await client.listTools();
+        expect(tools.length, 1);
+        expect(tools.first.name, 'web_search');
+        expect(
+          await client.callTool('web_search', {'query': 'flutter'}),
+          'result for flutter',
+        );
+        expect(sessionSeen, isTrue);
+      } finally {
+        client.close();
+      }
+    });
+
+    test('McpManager: remote connect + local unsupported', () async {
+      final server = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(server.close);
+      server.listen((req) async {
+        final bodyText = await utf8.decoder.bind(req).join();
+        final body = jsonDecode(bodyText) as Map;
+        final method = body['method'] as String;
+        final id = body['id'];
+        if (method == 'notifications/initialized') {
+          req.response.statusCode = 202;
+        } else if (method == 'initialize') {
+          req.response.write(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': id,
+              'result': {'protocolVersion': '2025-03-26'},
+            }),
+          );
+        } else if (method == 'tools/list') {
+          req.response.write(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': id,
+              'result': {
+                'tools': [
+                  {
+                    'name': 'search',
+                    'description': 'Search',
+                    'inputSchema': {
+                      'type': 'object',
+                      'properties': {},
+                    },
+                  },
+                ],
+              },
+            }),
+          );
+        }
+        await req.response.close();
+      });
+      final dir = await Directory.systemTemp.createTemp('mark-mcp-');
+      try {
+        final configPath = '${dir.path}/opencode.json';
+        await File(configPath).writeAsString(
+          jsonEncode({
+            'mcp': {
+              'exa': {
+                'type': 'remote',
+                'url': 'http://127.0.0.1:${server.port}/mcp',
+              },
+              'local-one': {
+                'type': 'local',
+                'command': ['npx', '-y', 'something'],
+              },
+            },
+          }),
+        );
+        final manager = McpManager(configPath);
+        try {
+          await manager.reload();
+          expect(manager.tools.length, 1);
+          expect(
+            manager.tools.first.definition.name,
+            'mcp_exa_search',
+          );
+          final status = manager.statusJson();
+          // Status bilkul 'connected' hota hai (client isConnected
+          // sirf isi par true hota hai).
+          expect(
+            (status['exa'] as Map)['status'],
+            'connected',
+          );
+          expect(
+            (status['local-one'] as Map)['status'],
+            'failed',
+          );
+          expect(
+            (status['local-one'] as Map)['error'],
+            contains('node'),
+          );
+          expect(manager.disconnect('exa'), isTrue);
+          expect(manager.tools, isEmpty);
+        } finally {
+          manager.close();
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('McpManager: enabled=false server connect nahi hota', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-mcp-off-');
+      try {
+        final configPath = '${dir.path}/opencode.json';
+        await File(configPath).writeAsString(
+          jsonEncode({
+            'mcp': {
+              'off-one': {
+                'type': 'remote',
+                'url': 'http://127.0.0.1:9/mcp',
+                'enabled': false,
+              },
+            },
+          }),
+        );
+        final manager = McpManager(configPath);
+        try {
+          await manager.reload();
+          expect(manager.tools, isEmpty);
+          final status = manager.statusJson();
+          expect((status['off-one'] as Map)['status'], 'disabled');
+        } finally {
+          manager.close();
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('POST /mcp + GET /mcp: OpenCode wali status map', () async {
+      final stub = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(stub.close);
+      stub.listen((req) async {
+        final bodyText = await utf8.decoder.bind(req).join();
+        final body = jsonDecode(bodyText) as Map;
+        final method = body['method'] as String;
+        final id = body['id'];
+        if (method == 'notifications/initialized') {
+          req.response.statusCode = 202;
+        } else if (method == 'initialize') {
+          req.response.write(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': id,
+              'result': {'protocolVersion': '2025-03-26'},
+            }),
+          );
+        } else if (method == 'tools/list') {
+          req.response.write(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': id,
+              'result': {
+                'tools': [
+                  {
+                    'name': 'search',
+                    'description': 'Search',
+                    'inputSchema': {
+                      'type': 'object',
+                      'properties': {},
+                    },
+                  },
+                ],
+              },
+            }),
+          );
+        }
+        await req.response.close();
+      });
+      final dir = await Directory.systemTemp.createTemp('mark-mcp-api-');
+      try {
+        final configPath = '${dir.path}/opencode.json';
+        await File(configPath).writeAsString(jsonEncode({'mcp': {}}));
+        final server = MarkEngineServer(
+          config: const EngineConfig(workspaceDir: '/tmp'),
+          keyProvider: (_) async => null,
+          keySaver: (_, _) async {},
+          contextFactory: (_) => throw UnimplementedError(),
+          modelsDevCatalog: emptyCatalog(),
+          modelFetcher: (_, {apiKey}) async => <String, Object?>{},
+          mcpConfigPath: configPath,
+        );
+        await server.start(port: 0);
+        try {
+          final client = HttpClient();
+          final base = 'http://127.0.0.1:${server.port}';
+          // POST /mcp — McpService.add isi jawab se connected parhta hai.
+          final post = await client.postUrl(Uri.parse('$base/mcp'));
+          post.headers.contentType = ContentType.json;
+          post.write(
+            jsonEncode({
+              'name': 'exa',
+              'config': {
+                'type': 'remote',
+                'url': 'http://127.0.0.1:${stub.port}/mcp',
+              },
+            }),
+          );
+          final postRes = await post.close();
+          expect(postRes.statusCode, 200);
+          final postBody =
+              jsonDecode(await postRes.transform(utf8.decoder).join())
+                  as Map;
+          expect((postBody['exa'] as Map)['status'], 'connected');
+          expect(
+            (postBody['exa'] as Map)['tools'],
+            contains('search'),
+          );
+          // GET /mcp — wahi shakal.
+          final get = await client.getUrl(Uri.parse('$base/mcp'));
+          final getRes = await get.close();
+          final getBody =
+              jsonDecode(await getRes.transform(utf8.decoder).join()) as Map;
+          expect((getBody['exa'] as Map)['status'], 'connected');
+          // Ghalat server → failed + error (200, status map).
+          final bad = await client.postUrl(Uri.parse('$base/mcp'));
+          bad.headers.contentType = ContentType.json;
+          bad.write(
+            jsonEncode({
+              'name': 'bad-one',
+              'config': {
+                'type': 'remote',
+                'url': 'http://127.0.0.1:9/mcp',
+              },
+            }),
+          );
+          final badRes = await bad.close();
+          expect(badRes.statusCode, 200);
+          final badBody =
+              jsonDecode(await badRes.transform(utf8.decoder).join()) as Map;
+          expect((badBody['bad-one'] as Map)['status'], 'failed');
+          expect((badBody['bad-one'] as Map)['error'], isNotEmpty);
+          // Config JSON me save hui (donon servers).
+          final saved = jsonDecode(
+            await File(configPath).readAsString(),
+          ) as Map;
+          expect((saved['mcp'] as Map).keys, containsAll(['exa', 'bad-one']));
+          client.close();
+        } finally {
+          await server.stop();
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('add_mcp: {secret:NAME} resolve karke config likhta hai', () async {
+      final root = await Directory.systemTemp.createTemp('mark-add-mcp-');
+      try {
+        final bridge = Directory('${root.path}/.mui/bridge');
+        await bridge.create(recursive: true);
+        final ctx = ToolContext(
+          workspaceDir: root.path,
+          runner: NativeCommandRunner(),
+          bridgeDir: bridge.path,
+          getSecret: (name) async =>
+              name == 'EXA_API_KEY' ? 'exa-secret' : null,
+        );
+        final ok = await AddMcpTool().execute({
+          'name': 'exa',
+          'type': 'remote',
+          'url': 'https://mcp.exa.ai/mcp',
+          'headers': {'Authorization': 'Bearer {secret:EXA_API_KEY}'},
+        }, ctx);
+        expect(ok.ok, isTrue);
+        final config = jsonDecode(
+          await File(
+            '${root.path}/.config/opencode/opencode.json',
+          ).readAsString(),
+        ) as Map;
+        expect(
+          (config['mcp'] as Map)['exa']['headers']['Authorization'],
+          'Bearer exa-secret',
+        );
+        // Missing secret → fail.
+        final missing = await AddMcpTool().execute({
+          'name': 'supabase',
+          'type': 'remote',
+          'url': 'https://mcp.supabase.com/mcp',
+          'headers': {'Authorization': 'Bearer {secret:NOPE_KEY}'},
+        }, ctx);
+        expect(missing.ok, isFalse);
+        expect(missing.asMessage, contains('request_secret'));
+      } finally {
+        await root.delete(recursive: true);
+      }
+    });
+
+    test('generate_image: stub Imagen se PNG save hoti hai', () async {
+      final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      );
+      final server = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(server.close);
+      server.listen((req) async {
+        expect(req.headers.value('x-goog-api-key'), 'test-key');
+        await utf8.decoder.bind(req).join();
+        req.response.write(
+          jsonEncode({
+            'predictions': [
+              {'bytesBase64Encoded': base64Encode(png)},
+            ],
+          }),
+        );
+        await req.response.close();
+      });
+      final dir = await Directory.systemTemp.createTemp('mark-img-');
+      try {
+        final old = GenerateImageTool.baseUrl;
+        GenerateImageTool.baseUrl = 'http://127.0.0.1:${server.port}';
+        try {
+          final ctx = ToolContext(
+            workspaceDir: dir.path,
+            runner: NativeCommandRunner(),
+            getSecret: (_) async => 'test-key',
+          );
+          final res = await GenerateImageTool().execute(
+            {'prompt': 'a red cat', 'aspect_ratio': '1:1'},
+            ctx,
+          );
+          expect(res.ok, isTrue);
+          expect(res.output, contains('media/images/'));
+          final files = await Directory(
+            '${dir.path}/media/images',
+          ).list().toList();
+          expect(files.length, 1);
+          expect(await (files.first as File).readAsBytes(), png);
+          // Key na ho to fail.
+          final noKey = await GenerateImageTool().execute(
+            {'prompt': 'x'},
+            ToolContext(
+              workspaceDir: dir.path,
+              runner: NativeCommandRunner(),
+            ),
+          );
+          expect(noKey.ok, isFalse);
+          expect(noKey.asMessage, contains('request_secret'));
+        } finally {
+          GenerateImageTool.baseUrl = old;
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('Agent loader: permission deny-all + allow-list', () {
+      final def = parseAgentFile('poet.md', '''---
+description: Shayari likhta hai.
+mode: all
+permission:
+  "*": deny
+  ask_user: allow
+---
+You are Mark. Shayari likho.
+''');
+      expect(def, isNotNull);
+      expect(def!.name, 'poet');
+      expect(def.description, 'Shayari likhta hai.');
+      expect(def.allowedTools, {'ask_user'});
+      expect(def.allowsBuilding, isFalse);
+      expect(def.prompt, 'You are Mark. Shayari likho.');
+    });
+
+    test('Agent loader: allow-all minus deny (reviewer style)', () {
+      final def = parseAgentFile('rev.md', '''---
+description: Reviewer.
+mode: all
+permission:
+  "*": allow
+  edit: deny
+  write: deny
+---
+You are Mark. Review karo.
+''');
+      expect(def, isNotNull);
+      expect(def!.allowedTools, isNot(contains('edit_file')));
+      expect(def.allowedTools, isNot(contains('write_file')));
+      expect(def.allowedTools, contains('read_file'));
+      expect(def.allowsBuilding, isFalse);
+    });
+
+    test('Agent loader: marker strip + khaali body null', () {
+      final withMarker = parseAgentFile('x.md', '''---
+description: X.
+mode: all
+---
+You are Mark. [[mark:agent:x]]
+''');
+      expect(withMarker, isNotNull);
+      expect(withMarker!.prompt, 'You are Mark.');
+      final empty = parseAgentFile('y.md', '''---
+description: Y.
+mode: all
+---
+[[mark:agent:y]]
+''');
+      expect(empty, isNull);
+    });
+
+    test('CustomAgents: ModeConfig fallback + built-in override nahi', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-agents-');
+      try {
+        await File('${dir.path}/poet.md').writeAsString(
+          '---\ndescription: Shayari.\nmode: all\n---\nYou are Mark. Shayari likho.\n',
+        );
+        // Built-in naam wali file — loader skip karega.
+        await File('${dir.path}/chat.md').writeAsString(
+          '---\ndescription: Fake chat.\nmode: all\n---\nYou are Mark. Fake.\n',
+        );
+        await CustomAgents.load(dir.path);
+        try {
+          final custom = ModeConfig.forAgent('poet');
+          expect(custom.prompt, 'You are Mark. Shayari likho.');
+          expect(custom.allowedTools, isNull);
+          // Built-in jeetta hai.
+          final chat = ModeConfig.forAgent('chat');
+          expect(chat.allowedTools, {'ask_user'});
+          expect(CustomAgents.byId('chat'), isNull);
+          expect(CustomAgents.all.map((a) => a.name), ['poet']);
+        } finally {
+          CustomAgents.clearForTest();
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('create_agent tool: .md likhta hai + reload flag', () async {
+      final root = await Directory.systemTemp.createTemp('mark-create-agent-');
+      try {
+        final bridge = Directory('${root.path}/.mui/bridge');
+        await bridge.create(recursive: true);
+        final ctx = ToolContext(
+          workspaceDir: root.path,
+          runner: NativeCommandRunner(),
+          bridgeDir: bridge.path,
+        );
+        final ok = await CreateAgentTool().execute({
+          'name': 'poet',
+          'description': 'Shayari likhta hai.',
+          'instructions': 'Urdu shayari likho.',
+          'read_only': true,
+        }, ctx);
+        expect(ok.ok, isTrue);
+        final file = File(
+          '${root.path}/.config/opencode/agents/poet.md',
+        );
+        expect(await file.exists(), isTrue);
+        final text = await file.readAsString();
+        expect(text, contains('description: Shayari likhta hai.'));
+        expect(text, contains('edit: deny'));
+        expect(text, contains('Urdu shayari likho.'));
+        expect(
+          await File('${root.path}/.mui/reload-engine').exists(),
+          isTrue,
+        );
+        // Built-in naam → fail.
+        final clash = await CreateAgentTool().execute({
+          'name': 'plan',
+          'description': 'x',
+          'instructions': 'y',
+        }, ctx);
+        expect(clash.ok, isFalse);
+      } finally {
+        await root.delete(recursive: true);
+      }
+    });
+
+    test('GET /agent: built-in + custom agents list karta hai', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-agent-api-');
+      try {
+        await File('${dir.path}/poet.md').writeAsString(
+          '---\ndescription: Shayari.\nmode: all\n---\nYou are Mark. Shayari.\n',
+        );
+        final server = MarkEngineServer(
+          config: const EngineConfig(workspaceDir: '/tmp'),
+          keyProvider: (_) async => null,
+          keySaver: (_, _) async {},
+          contextFactory: (_) => throw UnimplementedError(),
+          modelsDevCatalog: emptyCatalog(),
+          modelFetcher: (_, {apiKey}) async => <String, Object?>{},
+          agentsDir: dir.path,
+        );
+        await server.start(port: 0);
+        try {
+          final client = HttpClient();
+          final req = await client.getUrl(
+            Uri.parse('http://127.0.0.1:${server.port}/agent'),
+          );
+          final res = await req.close();
+          expect(res.statusCode, 200);
+          final body =
+              jsonDecode(await res.transform(utf8.decoder).join()) as List;
+          final names = body.map((a) => (a as Map)['name']).toSet();
+          expect(names, contains('chat'));
+          expect(names, contains('plan'));
+          expect(names, contains('poet'));
+          final poet = body.firstWhere(
+            (a) => (a as Map)['name'] == 'poet',
+          ) as Map;
+          expect(poet['builtIn'], isFalse);
+          expect(poet['description'], 'Shayari.');
+          client.close();
+        } finally {
+          await server.stop();
+          CustomAgents.clearForTest();
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('generate_video: stub Veo polling + download', () async {
+      final server = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(server.close);
+      var polls = 0;
+      server.listen((req) async {
+        if (req.uri.path.endsWith('predictLongRunning')) {
+          await utf8.decoder.bind(req).join();
+          req.response.write(
+            jsonEncode({'name': 'operations/abc'}),
+          );
+        } else if (req.uri.path.endsWith('operations/abc')) {
+          polls++;
+          req.response.write(
+            jsonEncode(
+              polls < 2
+                  ? {'name': 'operations/abc', 'done': false}
+                  : {
+                      'name': 'operations/abc',
+                      'done': true,
+                      'response': {
+                        'generatedSamples': [
+                          {
+                            'video': {
+                              'uri':
+                                  'http://127.0.0.1:${server.port}/video.mp4?alt=media',
+                            },
+                          },
+                        ],
+                      },
+                    },
+            ),
+          );
+        } else if (req.uri.path.endsWith('video.mp4')) {
+          req.response.add([1, 2, 3, 4]);
+        } else {
+          req.response.statusCode = 404;
+        }
+        await req.response.close();
+      });
+      final dir = await Directory.systemTemp.createTemp('mark-vid-');
+      try {
+        final oldUrl = GenerateVideoTool.baseUrl;
+        final oldPoll = GenerateVideoTool.pollInterval;
+        GenerateVideoTool.baseUrl = 'http://127.0.0.1:${server.port}';
+        GenerateVideoTool.pollInterval = const Duration(milliseconds: 100);
+        try {
+          final ctx = ToolContext(
+            workspaceDir: dir.path,
+            runner: NativeCommandRunner(),
+            getSecret: (_) async => 'test-key',
+          );
+          final res = await GenerateVideoTool().execute(
+            {'prompt': 'a cat dancing'},
+            ctx,
+          );
+          expect(res.ok, isTrue);
+          expect(res.output, contains('media/videos/'));
+          final files = await Directory(
+            '${dir.path}/media/videos',
+          ).list().toList();
+          expect(files.length, 1);
+          expect(await (files.first as File).readAsBytes(), [1, 2, 3, 4]);
+        } finally {
+          GenerateVideoTool.baseUrl = oldUrl;
+          GenerateVideoTool.pollInterval = oldPoll;
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
 }
 
 /// Script wala fake provider — har call par tay shuda deltas deta hai.
@@ -1967,6 +3806,28 @@ class _EchoTool extends Tool {
   @override
   Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async =>
       const ToolResult.ok('echo ok');
+}
+
+/// 5 second lene wala fake tool, 1s timeout override ke saath.
+class _SlowTimeoutTool extends Tool {
+  @override
+  Duration? get timeoutOverride => const Duration(seconds: 1);
+
+  @override
+  ToolDefinition get definition => ToolDefinition(
+    name: 'slow_timeout_tool',
+    description: 'Slow with override.',
+    parameters: <String, Object?>{
+      'type': 'object',
+      'properties': <String, Object?>{},
+    },
+  );
+
+  @override
+  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
+    await Future.delayed(const Duration(seconds: 5));
+    return const ToolResult.ok('late');
+  }
 }
 
 /// 9000 chars ka output dene wala fake tool — output-file test ke liye.

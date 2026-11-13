@@ -17,6 +17,7 @@
 /// chahiye). Aise provider ko chat me chuno to saaf error aata hai.
 library;
 
+import 'custom_providers.dart';
 import 'openai_compatible.dart';
 import 'openrouter.dart';
 import 'provider.dart';
@@ -2044,7 +2045,11 @@ class ProviderRegistry {
     required String apiKey,
     String? baseUrlOverride,
   }) {
-    final info = ProviderCatalog.byId(providerId);
+    // NOTE (generator): ye merge haath ka hai — registry dobara
+    // generate karo to is line ko wapas lagana (custom providers
+    // static catalog me nahi hote).
+    final info =
+        CustomProviders.byId(providerId) ?? ProviderCatalog.byId(providerId);
     if (info == null) {
       throw ProviderException('Unknown provider: $providerId');
     }

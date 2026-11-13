@@ -98,6 +98,8 @@ class OpenCodeServerManager extends ChangeNotifier {
     'assets/opencode/tools/youtube/yt-viral/swipe.py': '.config/opencode/mark-tools/youtube/yt-viral/swipe.py',
     'assets/opencode/skills/youtube/SKILL.md': '.config/opencode/skills/youtube/SKILL.md',
     'assets/opencode/skills/tool-maker/SKILL.md': '.config/opencode/skills/tool-maker/SKILL.md',
+    'assets/opencode/skills/mcp-server/SKILL.md': '.config/opencode/skills/mcp-server/SKILL.md',
+    'assets/opencode/skills/mcp-server/template_server.py': '.config/opencode/skills/mcp-server/template_server.py',
     'assets/opencode/tools/builtin.json': '.config/opencode/mark-tools/.builtin.json',
     'assets/opencode/mark_tools.ts': '.config/opencode/tools/mark_tools.ts',
     // Media generation engine (Media generation mode): storyboard JSON -> MP4.

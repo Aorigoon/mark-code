@@ -61,12 +61,17 @@ class AppBuildResult {
   final VerifyReport? verifyReport;
   final int stepsUsed;
 
+  /// Build loop ne ask_user se sawal poochha aur user ke jawab ka
+  /// intezar hai — verify nahi chali, ye error NAHI hai.
+  final bool awaitingUser;
+
   const AppBuildResult({
     required this.success,
     this.brief,
     required this.summary,
     this.verifyReport,
     required this.stepsUsed,
+    this.awaitingUser = false,
   });
 }
 
@@ -92,6 +97,7 @@ class AppBuilder {
     List<ChatMessage>? historyPrefix,
     bool Function()? isCancelled,
     CompactionHandler? onCompact,
+    String? sessionId,
   }) async {
     final phases = PhaseController();
     final apiKey = await keyProvider(config.providerId);
@@ -107,7 +113,8 @@ class AppBuilder {
       apiKey: apiKey,
     );
     final tokens = MarkDesignTokens.forTheme('neutral');
-    final ctx = await contextFactory(workspaceDir ?? config.workspaceDir);
+    final ctx = (await contextFactory(workspaceDir ?? config.workspaceDir))
+        .copyWith(sessionId: sessionId);
     var totalSteps = 0;
 
     // 1. BRIEF — chhote model se bhi chal sakta hai.
@@ -161,6 +168,10 @@ class AppBuilder {
       model: config.model,
       tools: defaultTools(),
       toolContext: ctx,
+      providerFactory: () => ProviderRegistry.build(
+        providerId: config.providerId,
+        apiKey: apiKey,
+      ),
       phases: phases,
       maxSteps: config.maxSteps,
       contextBudgetTokens: config.contextBudgetTokens,
@@ -187,6 +198,18 @@ class AppBuilder {
         brief: brief,
         summary: 'Build me error: ${buildResult.text}',
         stepsUsed: totalSteps,
+      );
+    }
+    // Model ne ask_user se sawal poochha — user ke jawab ka intezar
+    // hai, abhi kuch bana nahi. Verify chalane ka matlab nahi (files
+    // hain hi nahi) — seedha wapas, error samajh kar nahi.
+    if (buildResult.finishReason == 'waiting_user') {
+      return AppBuildResult(
+        success: false,
+        brief: brief,
+        summary: '',
+        stepsUsed: totalSteps,
+        awaitingUser: true,
       );
     }
 

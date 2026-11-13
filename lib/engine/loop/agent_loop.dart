@@ -18,6 +18,7 @@ import 'dart:async';
 import 'dart:io';
 
 import '../providers/provider.dart';
+import '../tools/builtin_tools.dart';
 import '../tools/tool.dart';
 import 'state_machine.dart';
 import 'strict_rules.dart';
@@ -48,7 +49,16 @@ class AgentToolResultEvent extends AgentEvent {
   final String toolName;
   final bool ok;
   final String output;
-  const AgentToolResultEvent(this.toolName, this.ok, this.output);
+
+  /// Kis call ka result hai — parallel calls (do task) me naam se
+  /// pehchan nahi hoti, is liye call id chahiye.
+  final String? callId;
+  const AgentToolResultEvent(
+    this.toolName,
+    this.ok,
+    this.output, {
+    this.callId,
+  });
 }
 
 class AgentPhaseEvent extends AgentEvent {
@@ -165,6 +175,12 @@ class AgentLoop {
   final String model;
   final List<Tool> tools;
   final ToolContext toolContext;
+
+  /// Subagents ke liye naya provider banane ka tareeqa (har subagent ko
+  /// apni provider instance milti hai — shared instance par ek ka cancel
+  /// doosre ki request bhi maar deta). Null = subagents band (nested
+  /// loop me hamesha null — depth 1 se zyada nahi).
+  final ChatProvider Function()? providerFactory;
   final PhaseController phases;
 
   final int maxSteps;
@@ -185,6 +201,7 @@ class AgentLoop {
     required this.model,
     required this.tools,
     required this.toolContext,
+    this.providerFactory,
     PhaseController? phases,
     this.maxSteps = 25,
     this.contextBudgetTokens = 100000,
@@ -209,6 +226,46 @@ class AgentLoop {
         : d;
   }
 
+  /// Ek subagent chalao — apni provider instance, apna chhota loop
+  /// (15 steps). TaskTool is ko ToolContext.subagentRunner se bulata
+  /// hai. Nested loop ko providerFactory nahi milta — depth 1 se
+  /// zyada nahi.
+  Future<String> _runSubagent({
+    required String description,
+    required String prompt,
+  }) async {
+    final factory = providerFactory;
+    if (factory == null) {
+      throw StateError('Subagents is run me available nahi hain.');
+    }
+    final sub = AgentLoop(
+      provider: factory(),
+      model: model,
+      tools: subagentTools(),
+      toolContext: toolContext.copyWith(subagentRunner: null),
+      maxSteps: 15,
+      contextBudgetTokens: contextBudgetTokens,
+      toolTimeout: toolTimeout,
+      isCancelled: isCancelled,
+      maxOutputTokens: maxOutputTokens,
+    );
+    final result = await sub.run(
+      systemPrompt:
+          'You are a subagent of Mark, an AI coding agent. Complete '
+          'the task below and return a concise result — the main agent '
+          'will use it, the user never sees you directly. Work in the '
+          'same workspace. Do not ask the user anything (you cannot '
+          'reach them); if something is unclear, state your assumption '
+          'and continue. Keep the final answer focused: what you found '
+          'or did, with file paths and key facts.',
+      history: [ChatMessage(role: 'user', content: prompt)],
+    );
+    final text = result.text.trim();
+    return text.isEmpty
+        ? '(subagent "$description" ne koi jawab nahi diya)'
+        : text;
+  }
+
   Future<AgentResult> run({
     required String systemPrompt,
     required List<ChatMessage> history,
@@ -228,6 +285,7 @@ class AgentLoop {
     var stallRecoveries = 0;
     var lengthContinuations = 0;
     var overflowCompactions = 0;
+    var emptyResponses = 0;
 
     void emit(AgentEvent e) => onEvent?.call(e);
 
@@ -304,15 +362,19 @@ class AgentLoop {
     }
 
     // Bara tool output kaat kar phenko mat — poora output file me save
-    // karo aur model ko path de do (OpenCode jaisa).
-    Future<String> truncateWithFile(String text, String toolName) async {
+    // karo aur model ko path de do (OpenCode jaisa). File ka naam call
+    // id se banta hai taake parallel calls takraayein nahi.
+    Future<String> truncateWithFile(
+      String text,
+      String toolName,
+      String callId,
+    ) async {
       if (text.length <= 8000) return text;
       try {
         final dir = Directory('${toolContext.workspaceDir}/.mark/tool-output');
         await dir.create(recursive: true);
-        final file = File(
-          '${dir.path}/$toolName-${DateTime.now().millisecondsSinceEpoch}.txt',
-        );
+        final safe = callId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+        final file = File('${dir.path}/$toolName-$safe.txt');
         await file.writeAsString(text);
         final rel = file.path.replaceFirst('${toolContext.workspaceDir}/', '');
         return '${text.substring(0, 8000)}\n… [output cut, ${text.length - 8000} '
@@ -520,6 +582,26 @@ class AgentLoop {
         lastText = text;
       }
 
+      // Khaali jawab (na text, na tools) — turn chup-chaap khatam mat
+      // karo, ek dafa dobara jawab mangwao (warna run beech me ruk
+      // jata hai aur user ko khaali reply nazar aata hai).
+      if (calls.isEmpty &&
+          text.trim().isEmpty &&
+          finishReason != 'length' &&
+          emptyResponses < 1) {
+        emptyResponses++;
+        messages.add(
+          const ChatMessage(
+            role: 'user',
+            content:
+                '[System: Tumhara jawab khaali aaya — dobara jawab do. '
+                'Agar kaam baaqi hai to use jaari rakho, agar khatam hai '
+                'to mukammal summary do.]',
+          ),
+        );
+        continue;
+      }
+
       // Koi tool call nahi — model ka jawab aa gaya, kaam khatam.
       if (calls.isEmpty) {
         emit(AgentDoneEvent(text, steps));
@@ -535,74 +617,146 @@ class AgentLoop {
 
       messages.add(ChatMessage.assistant(text, calls));
 
-      for (final call in calls) {
+      // Tools chalane ka context — subagent runner sirf top-level loop
+      // me hota hai (nested loop me providerFactory null hai).
+      final execCtx = toolContext.copyWith(
+        subagentRunner: providerFactory == null ? null : _runSubagent,
+      );
+
+      // Ek call chalao: validate → permission → execute → truncate.
+      // Message append caller karta hai (order barkarar rakhne ke liye).
+      Future<({ChatMessage? message, bool askedUserOk, bool cancelled})>
+      executeOne(ToolCall call) async {
         callsMade++;
         emit(AgentToolCallEvent(call));
         final validation = ToolCallValidator.validate(call, toolDefs);
         if (!validation.valid) {
           // Ghalat call — execute nahi, repair hint wapas.
-          messages.add(
-            ChatMessage(
+          emit(
+            AgentToolResultEvent(
+              call.name,
+              false,
+              'Invalid call.',
+              callId: call.id,
+            ),
+          );
+          return (
+            message: ChatMessage(
               role: 'tool',
               content: validation.repairHint,
               toolCallId: call.id,
             ),
+            askedUserOk: false,
+            cancelled: false,
           );
-          emit(AgentToolResultEvent(call.name, false, 'Invalid call.'));
-          continue;
         }
         final tool = toolByName[call.name]!;
-        final perm = toolContext.permissionFor(call.name);
+        final perm = execCtx.permissionFor(call.name);
         if (perm == ToolPermission.denied) {
-          messages.add(
-            ChatMessage(
+          return (
+            message: ChatMessage(
               role: 'tool',
               content: 'Tool "${call.name}" denied hai (policy).',
               toolCallId: call.id,
             ),
+            askedUserOk: false,
+            cancelled: false,
           );
-          continue;
         }
         if (perm == ToolPermission.ask) {
-          final ask = toolContext.onAskPermission;
+          final ask = execCtx.onAskPermission;
           final allowed = ask != null
               ? await ask(tool, validation.args!)
               : false;
           if (!allowed) {
-            messages.add(
-              ChatMessage(
+            emit(
+              AgentToolResultEvent(
+                call.name,
+                false,
+                'Denied by user.',
+                callId: call.id,
+              ),
+            );
+            return (
+              message: ChatMessage(
                 role: 'tool',
                 content: 'User ne "${call.name}" allow nahi kiya.',
                 toolCallId: call.id,
               ),
+              askedUserOk: false,
+              cancelled: false,
             );
-            emit(AgentToolResultEvent(call.name, false, 'Denied by user.'));
-            continue;
           }
         }
         ToolResult result;
+        final timeout = tool.timeoutOverride ?? toolTimeout;
         try {
           result = await runCancellable(
-            tool.execute(validation.args!, toolContext),
-          ).timeout(toolTimeout);
+            tool.execute(validation.args!, execCtx),
+          ).timeout(timeout);
         } on _ToolCancelled {
-          // User ne beech me roka — baaqi calls chhoro, loop agle step
-          // par cancel check karke bahar nikal jayega.
-          break;
+          return (message: null, askedUserOk: false, cancelled: true);
         } on TimeoutException {
-          result = const ToolResult.fail('Tool timeout (120s).');
+          result = ToolResult.fail('Tool timeout (${timeout.inSeconds}s).');
         } catch (e) {
           result = ToolResult.fail(e.toString());
         }
-        final shown = await truncateWithFile(result.asMessage, call.name);
-        messages.add(
-          ChatMessage(
+        final shown = await truncateWithFile(
+          result.asMessage,
+          call.name,
+          call.id,
+        );
+        emit(
+          AgentToolResultEvent(call.name, result.ok, shown, callId: call.id),
+        );
+        return (
+          message: ChatMessage(
             role: 'tool',
             content: shown,
             toolCallId: call.id,
           ),
+          askedUserOk: call.name == 'ask_user' && result.ok,
+          cancelled: false,
         );
-        emit(AgentToolResultEvent(call.name, result.ok, shown));
+      }
+
+      var askedUser = false;
+      // Saari calls task hon to parallel chalao (subagents ek saath);
+      // warna pehle jaisa sequential.
+      final parallelTasks =
+          calls.length > 1 && calls.every((c) => c.name == 'task');
+      if (parallelTasks) {
+        final results = await Future.wait(calls.map(executeOne));
+        for (final r in results) {
+          if (r.message != null) messages.add(r.message!);
+          if (r.askedUserOk) askedUser = true;
+        }
+      } else {
+        for (final call in calls) {
+          final r = await executeOne(call);
+          if (r.cancelled) {
+            // User ne beech me roka — baaqi calls chhoro, loop agle
+            // step par cancel check karke bahar nikal jayega.
+            break;
+          }
+          if (r.message != null) messages.add(r.message!);
+          if (r.askedUserOk) askedUser = true;
+        }
+      }
+
+      // ask_user kamyab — sawal user ke saamne hai, turn yahin khatam.
+      // User ka jawab agle turn me aayega; model ko apne sawal ka
+      // jawab khud dene ya kaam jaari rakhne ka mauqa nahi diya jata.
+      if (askedUser) {
+        emit(AgentDoneEvent(text, steps));
+        return AgentResult(
+          text: text,
+          stepsUsed: steps,
+          toolCallsMade: callsMade,
+          finishReason: 'waiting_user',
+          estimatedInputTokens: inTokens,
+          estimatedOutputTokens: outTokens,
+        );
       }
     }
 

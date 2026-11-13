@@ -42,13 +42,77 @@ class ToolContext {
   final Future<bool> Function(Tool tool, Map<String, Object?> args)?
   onAskPermission;
 
+  /// ChatBridge directory (host path) — interactive cards (jaise
+  /// connect_provider) ke jawab yahan file me aate hain. Null ho to
+  /// aise tools ka wait nahi ho sakta.
+  final String? bridgeDir;
+
+  /// Provider pehle se connected hai ya nahi (key maujood hai).
+  final Future<bool> Function(String providerId)? isProviderConnected;
+
+  /// Is run ki chat session id — browser tool is se bridge ko batata
+  /// hai ke browser kis chat ka hai (ownership).
+  final String? sessionId;
+
+  /// Secret save karo (SecretStore, encrypted) — add_provider tool
+  /// is se naye provider ki key save karta hai.
+  final Future<void> Function(String name, String value)? saveSecret;
+
+  /// Subagent chalao — task tool is se nested loop chalata hai. Null
+  /// ho to subagents band hain (nested loop me hamesha null).
+  final Future<String> Function({
+    required String description,
+    required String prompt,
+  })?
+  subagentRunner;
+
+  /// Secret ki value parho (SecretStore) — media tools is se
+  /// GEMINI_API_KEY lete hain. Value kabhi tool output me nahi aati.
+  final Future<String?> Function(String name)? getSecret;
+
   const ToolContext({
     required this.workspaceDir,
     this.guestWorkspaceDir,
     required this.runner,
     this.permissions = const {},
     this.onAskPermission,
+    this.bridgeDir,
+    this.isProviderConnected,
+    this.sessionId,
+    this.saveSecret,
+    this.subagentRunner,
+    this.getSecret,
   });
+
+  ToolContext copyWith({
+    String? workspaceDir,
+    String? guestWorkspaceDir,
+    CommandRunner? runner,
+    Map<String, ToolPermission>? permissions,
+    Future<bool> Function(Tool tool, Map<String, Object?> args)?
+    onAskPermission,
+    String? bridgeDir,
+    Future<bool> Function(String providerId)? isProviderConnected,
+    String? sessionId,
+    Future<void> Function(String name, String value)? saveSecret,
+    Future<String> Function({required String description, required String prompt})?
+    subagentRunner,
+    Future<String?> Function(String name)? getSecret,
+  }) {
+    return ToolContext(
+      workspaceDir: workspaceDir ?? this.workspaceDir,
+      guestWorkspaceDir: guestWorkspaceDir ?? this.guestWorkspaceDir,
+      runner: runner ?? this.runner,
+      permissions: permissions ?? this.permissions,
+      onAskPermission: onAskPermission ?? this.onAskPermission,
+      bridgeDir: bridgeDir ?? this.bridgeDir,
+      isProviderConnected: isProviderConnected ?? this.isProviderConnected,
+      sessionId: sessionId ?? this.sessionId,
+      saveSecret: saveSecret ?? this.saveSecret,
+      subagentRunner: subagentRunner ?? this.subagentRunner,
+      getSecret: getSecret ?? this.getSecret,
+    );
+  }
 
   ToolPermission permissionFor(String toolName) =>
       permissions[toolName] ?? ToolPermission.allowed;
@@ -69,6 +133,11 @@ class ToolResult {
 abstract class Tool {
   ToolDefinition get definition;
   String get name => definition.name;
+
+  /// Is tool ke liye timeout override — null ho to loop ka default
+  /// (120s) chalta hai. User ke jawab ka intezar karne wale tools
+  /// (jaise connect_provider) lamba timeout dete hain.
+  Duration? get timeoutOverride => null;
 
   Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx);
 }

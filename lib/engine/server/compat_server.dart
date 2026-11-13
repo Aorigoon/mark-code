@@ -20,7 +20,12 @@ import '../app_builder/app_builder.dart';
 import '../engine_config.dart';
 import '../loop/agent_loop.dart';
 import '../loop/strict_rules.dart';
+import '../mcp/mcp_tools.dart';
 import '../memory/engine_memory.dart';
+import '../modes/agent_loader.dart';
+import '../modes/mode_config.dart';
+import '../skills/skill_loader.dart';
+import '../providers/custom_providers.dart';
 import '../providers/model_listing.dart';
 import '../providers/models_dev.dart';
 import '../providers/provider.dart';
@@ -248,6 +253,20 @@ class MarkEngineServer {
   /// Production me app support dir ke andar `mark-engine/sessions.json`.
   final String? sessionsFile;
 
+  /// Custom providers ki file (null = koi custom provider nahi).
+  /// Production me `<proot-root>/.mark/custom_providers.json`.
+  final String? customProvidersPath;
+
+  /// MCP config ki file (opencode.json; null = MCP band).
+  /// Production me `<proot-root>/.config/opencode/opencode.json`.
+  final String? mcpConfigPath;
+
+  /// Custom agents ki directory (null = custom agents band).
+  /// Production me `<proot-root>/.config/opencode/agents`.
+  final String? agentsDir;
+
+  McpManager? _mcp;
+
   /// Ek run ki zyada se zyada muddat — is ke baad run zabardasti khatam
   /// aur UI idle (aakhri hifazat; stall timeout aam tor par pehle hi
   /// rok deta hai).
@@ -258,8 +277,11 @@ class MarkEngineServer {
   final List<StreamController<String>> _sseClients = [];
   SessionFileStore? _sessionStore;
 
-  /// Chal rahe runs — abort in ke handle se provider stream band karta hai.
-  final Map<String, _RunHandle> _activeRuns = {};
+  /// Chal rahe runs — ek session me beech me message aane par do runs
+  /// parallel chal sakte hain (user sawal poochhta hai, pehla kaam jaari
+  /// rehta hai). Abort saare handles cancel karta hai; idle tabhi emit
+  /// hota hai jab aakhri run khatam ho.
+  final Map<String, List<_RunHandle>> _activeRuns = {};
 
   /// Chal rahe SSE handlers — stop() in ke khatam hone ka intezar karta
   /// hai taake response aaram se band ho (force-close se client ko aadha
@@ -294,6 +316,9 @@ class MarkEngineServer {
     this.modelFetcher,
     ModelsDevCatalog? modelsDevCatalog,
     this.sessionsFile,
+    this.customProvidersPath,
+    this.mcpConfigPath,
+    this.agentsDir,
     this.runTimeout = const Duration(minutes: 15),
   }) : modelsDevCatalog = modelsDevCatalog ?? ModelsDevCatalog();
 
@@ -311,6 +336,17 @@ class MarkEngineServer {
         final s = EngineSession.fromFileJson(j);
         if (s != null) _sessions[s.id] = s;
       }
+    }
+    if (customProvidersPath != null) {
+      await CustomProviders.load(customProvidersPath!);
+    }
+    if (agentsDir != null) {
+      await CustomAgents.load(agentsDir!);
+    }
+    // MCP background me connect hota hai — slow server start na roke.
+    if (mcpConfigPath != null) {
+      _mcp = McpManager(mcpConfigPath!);
+      unawaited(_mcp!.reload().then((_) {}, onError: (_) {}));
     }
     _server = await HttpServer.bind(host, port);
     _server!.listen(_handle);
@@ -339,6 +375,8 @@ class MarkEngineServer {
     await Future.wait([for (final d in List.of(_sseHandlers)) d.future]);
     await _server?.close(force: true);
     _server = null;
+    _mcp?.close();
+    _mcp = null;
   }
 
   String _nextId(String prefix) =>
@@ -403,16 +441,73 @@ class MarkEngineServer {
         return await _json(res, await _providerCatalogJson());
       }
       // Client refreshCatalog me ye teeno mangta hai (catchError ke saath,
-      // lekin saaf jawab behtar hai) — Mark Engine v1 me koi agent,
-      // slash command ya MCP server nahi hai.
+      // GET /agent — built-in modes/agents + custom agents.
       if (req.method == 'GET' && req.uri.path == '/agent') {
-        return await _json(res, []);
+        final agents = <Map<String, Object?>>[
+          for (final a in ModeConfig.builtInAgents)
+            {
+              'name': a.$1,
+              'description': a.$2,
+              'mode': a.$3,
+              'builtIn': true,
+            },
+          for (final a in CustomAgents.all) a.toJson(),
+        ];
+        return await _json(res, agents);
       }
       if (req.method == 'GET' && req.uri.path == '/command') {
         return await _json(res, []);
       }
       if (req.method == 'GET' && req.uri.path == '/mcp') {
-        return await _json(res, {});
+        return await _json(res, _mcp?.statusJson() ?? {});
+      }
+      // POST /mcp — body {name, config}: server live add karo. Jawab
+      // hamesha status map hota hai ({name: {status, error?, tools}})
+      // — OpenCode jaisa; McpService.add isi se connected parhta hai.
+      if (req.method == 'POST' && req.uri.path == '/mcp') {
+        final mcp = _mcp;
+        if (mcp == null) {
+          res.statusCode = 400;
+          return await _json(res, {'error': 'MCP configured nahi hai.'});
+        }
+        final body = await _readJson(req);
+        final name = (body['name'] as String?)?.trim() ?? '';
+        final config = body['config'];
+        if (name.isEmpty || config is! Map) {
+          res.statusCode = 400;
+          return await _json(res, {'error': 'name + config chahiye.'});
+        }
+        final result = await mcp.addLive(
+          name,
+          config.cast<String, Object?>(),
+        );
+        return await _json(res, result);
+      }
+      // POST /mcp/:name/disconnect — live server band karo.
+      if (req.method == 'POST' &&
+          segments.length == 3 &&
+          segments[0] == 'mcp' &&
+          segments[2] == 'disconnect') {
+        final ok = _mcp?.disconnect(segments[1]) ?? false;
+        if (!ok) {
+          res.statusCode = 404;
+          return await _json(res, {'error': 'Server nahi mila.'});
+        }
+        return await _json(res, {'ok': true});
+      }
+      // POST /instance/dispose — OpenCode ka reload endpoint: ChatBridge
+      // is se engine reload karwata hai (reload-engine flag ke baad).
+      // Custom providers + agents + MCP dobara parho + cache saaf karo.
+      if (req.method == 'POST' && req.uri.path == '/instance/dispose') {
+        if (customProvidersPath != null) {
+          await CustomProviders.load(customProvidersPath!);
+        }
+        if (agentsDir != null) {
+          await CustomAgents.load(agentsDir!);
+        }
+        await _mcp?.reload();
+        _modelCache.clear();
+        return await _json(res, {'ok': true});
       }
       if (segments.isNotEmpty && segments[0] == 'auth') {
         return await _handleAuth(req, segments);
@@ -449,13 +544,14 @@ class MarkEngineServer {
     }
     final catalog = modelsDevCatalog.current;
     // 239 providers ki keys parallel parho — sequential parhna slow hai.
+    final allInfos = [...ProviderCatalog.all, ...CustomProviders.all];
     final keys = await Future.wait(
-      ProviderCatalog.all.map((p) => keyProvider(p.id)),
+      allInfos.map((p) => keyProvider(p.id)),
     );
     final connected = <String>[];
     final entries = <({ProviderInfo info, String? key, bool isConnected})>[];
-    for (var i = 0; i < ProviderCatalog.all.length; i++) {
-      final p = ProviderCatalog.all[i];
+    for (var i = 0; i < allInfos.length; i++) {
+      final p = allInfos[i];
       final key = keys[i];
       final isConnected =
           (key != null && key.isNotEmpty) || _memoryKeys.containsKey(p.id);
@@ -465,11 +561,20 @@ class MarkEngineServer {
     // Models sirf connected providers ke liye — unconnected ko khaali map
     // (gate yahan hai taake koi bhi UI ghalti se unconnected models na dikhaye).
     final modelsList = await Future.wait(
-      entries.map(
-        (e) => e.isConnected
-            ? _modelsFor(e.info, e.key, true, catalog[e.info.id] ?? {})
-            : Future.value(<String, Object?>{}),
-      ),
+      entries.map((e) {
+        if (!e.isConnected) return Future.value(<String, Object?>{});
+        // Custom provider ke models models.dev me nahi hote — file me
+        // save ki hui list hi us ka catalog hai (live /models se merge
+        // hoti hai, _loadModels me).
+        final stored = CustomProviders.modelsFor(e.info.id);
+        final base = stored.isEmpty
+            ? catalog[e.info.id] ?? {}
+            : {
+                for (final id in stored)
+                  id: {'id': id, 'name': id},
+              };
+        return _modelsFor(e.info, e.key, true, base);
+      }),
     );
     final all = <Map<String, Object?>>[];
     for (var i = 0; i < entries.length; i++) {
@@ -558,7 +663,7 @@ class MarkEngineServer {
     // GET /auth — save ki hui keys ki list.
     if (req.method == 'GET' && segments.length == 1) {
       final list = <Map<String, Object?>>[];
-      for (final p in ProviderCatalog.all) {
+      for (final p in [...ProviderCatalog.all, ...CustomProviders.all]) {
         final key = await keyProvider(p.id);
         if ((key != null && key.isNotEmpty) || _memoryKeys.containsKey(p.id)) {
           list.add({'type': 'api', 'providerID': p.id});
@@ -730,10 +835,12 @@ class MarkEngineServer {
     if (req.method == 'POST' &&
         segments.length == 3 &&
         segments[2] == 'abort') {
-      final handle = _activeRuns[session.id];
-      if (handle != null) {
-        handle.cancelled = true;
-        handle.provider?.cancelActive();
+      final handles = _activeRuns[session.id];
+      if (handles != null) {
+        for (final h in handles) {
+          h.cancelled = true;
+          h.provider?.cancelActive();
+        }
       }
       _busySessions.remove(session.id);
       _persist();
@@ -783,8 +890,15 @@ class MarkEngineServer {
         'sessionID': session.id,
         'status': {'type': 'busy'},
       });
-      // Background run — response turant.
-      unawaited(_runPrompt(session, selection));
+      // Background run — response turant. Client mode ka agent naam
+      // bhejta hai (chat/search/plan/... ya null = auto).
+      unawaited(
+        _runPrompt(
+          session,
+          selection,
+          agent: (body['agent'] as String?),
+        ),
+      );
       res.statusCode = 201;
       return _json(res, userMsg.infoJson(session.id));
     }
@@ -890,6 +1004,50 @@ class MarkEngineServer {
         t.contains('page');
   }
 
+  /// Kya ye turn pehle ki app-build ka continuation hai — jaise
+  /// "continue", "live link do", "preview dikhao"? Aise turn bhi
+  /// AppBuilder se guzarte hain (verify ke saath), warna model text
+  /// likh kar ruk jata hai aur app adhoori reh jati hai.
+  static bool isAppBuildContinuation(
+    List<ChatMessage> history,
+    String text,
+  ) {
+    final t = text.toLowerCase();
+    final isContinuation =
+        t.contains('continue') ||
+        t.contains('jaari') ||
+        t.contains('aage') ||
+        t.contains('live link') ||
+        t.contains('preview') ||
+        t.contains('deploy') ||
+        t.contains('bana do') ||
+        t.contains('kar do') ||
+        t.contains('karo') ||
+        t.contains('complete') ||
+        t.contains('khatam') ||
+        t.contains('finish') ||
+        t.contains('chalao') ||
+        t.contains('dikhao') ||
+        t.contains('fix') ||
+        t.contains('theek') ||
+        t.contains('add') ||
+        t.contains('shamil');
+    if (!isContinuation) return false;
+    return history.any(
+      (m) => m.role == 'user' && _isAppBuildRequest(m.content ?? ''),
+    );
+  }
+
+  /// History me pehli app-build request (continuation ka brief).
+  static String? originalBuildRequest(List<ChatMessage> history) {
+    for (final m in history) {
+      if (m.role == 'user' && _isAppBuildRequest(m.content ?? '')) {
+        return m.content;
+      }
+    }
+    return null;
+  }
+
   /// App kis platform par bane — default react-web (phone par viewable).
   static String _detectPlatform(String text) {
     final t = text.toLowerCase();
@@ -912,8 +1070,11 @@ class MarkEngineServer {
 
   Future<void> _runPrompt(
     EngineSession session,
-    ({String providerId, String modelId}) selection,
-  ) async {
+    ({String providerId, String modelId}) selection, {
+    String? agent,
+  }) async {
+    // Mode (client ka agent naam) — hidayat + tool filter + platform.
+    final mode = ModeConfig.forAgent(agent);
     final assistantMsg = EngineMessage(
       id: _nextId('msg'),
       role: 'assistant',
@@ -925,7 +1086,7 @@ class MarkEngineServer {
     session.messages.add(assistantMsg);
     // Abort isi handle se run rokta hai (cancel flag + provider stream).
     final handle = _RunHandle();
-    _activeRuns[session.id] = handle;
+    (_activeRuns[session.id] ??= []).add(handle);
     _emit('message.updated', {'info': assistantMsg.infoJson(session.id)});
 
     void emitTextPart(String text) {
@@ -1005,11 +1166,27 @@ class MarkEngineServer {
       }
       handle.provider = provider;
       // Bootstrap bhi atak sakta hai (proot) — is ka bhi waqt muqarrar hai.
-      final ctx = await contextFactory(session.directory).timeout(
+      final ctx = (await contextFactory(session.directory).timeout(
         runTimeout,
         onTimeout: () => throw TimeoutException(
           'Workspace tayyar nahi hua — ${_timeoutLabel()} se zyada lag gaya.',
         ),
+      )).copyWith(sessionId: session.id);
+      // Skills (SKILL.md list) — system prompt me jayengi.
+      var skillsSection = '';
+      final bridgeDir = ctx.bridgeDir;
+      if (bridgeDir != null && bridgeDir.isNotEmpty) {
+        try {
+          final skills = await loadSkills(
+            '${prootRootFromBridge(bridgeDir)}/.config/opencode/skills',
+          );
+          skillsSection = skillsPromptSection(skills);
+        } catch (_) {}
+      }
+      // Run ke tools: built-in + MCP, mode se filter.
+      final runTools = mode.filter<Tool>(
+        [...defaultTools(), ...?_mcp?.tools],
+        (t) => t.definition.name,
       );
       final buf = StringBuffer();
       String? loopError;
@@ -1062,9 +1239,10 @@ class MarkEngineServer {
               } else if (event is AgentToolCallEvent) {
                 final tpId = _nextId('prt');
                 final input = _safeJsonArgs(event.call.argumentsJson);
-                toolParts[event.call.name] = {
+                toolParts[event.call.id] = {
                   'id': tpId,
                   'callID': event.call.id,
+                  'tool': event.call.name,
                   'input': input,
                 };
                 _emit('message.part.updated', {
@@ -1079,8 +1257,16 @@ class MarkEngineServer {
                   },
                 });
               } else if (event is AgentToolResultEvent) {
-                final prev = toolParts[event.toolName];
-                if (prev != null) {
+                // Call id se map karo — parallel calls (do task) me naam
+                // ek jaisa hota hai. Purane events (callId null) ke liye
+                // naam se fallback.
+                final prev = event.callId != null
+                    ? toolParts[event.callId]
+                    : toolParts.values.firstWhere(
+                        (p) => p['tool'] == event.toolName,
+                        orElse: () => {},
+                      );
+                if (prev != null && prev.isNotEmpty) {
                   _emit('message.part.updated', {
                     'part': {
                       'id': prev['id'],
@@ -1169,8 +1355,12 @@ class MarkEngineServer {
         final loop = AgentLoop(
           provider: p,
           model: modelId,
-          tools: defaultTools(),
+          tools: runTools,
           toolContext: ctx,
+          providerFactory: () => ProviderRegistry.build(
+            providerId: selection.providerId,
+            apiKey: apiKey,
+          ),
           maxSteps: config.maxSteps,
           contextBudgetTokens: fittedBudget,
           isCancelled: () => handle.cancelled,
@@ -1182,7 +1372,8 @@ class MarkEngineServer {
             agentIdentity:
                 'You are Mark, a helpful AI coding agent inside '
                 'the Mark Code app. You work in the project at '
-                '${session.directory}.',
+                '${session.directory}.\n\nMode: ${mode.prompt}'
+                '${skillsSection.isEmpty ? '' : '\n\n$skillsSection'}',
             environment: Constitution.environmentBlock(
               workspaceDir: session.directory,
             ),
@@ -1194,7 +1385,7 @@ class MarkEngineServer {
         );
       }
 
-      Future<AgentResult> runAppBuilder() async {
+      Future<AgentResult> runAppBuilder(String briefPrompt) async {
         final builder = AppBuilder(
           config: config.copyWith(
             providerId: selection.providerId,
@@ -1207,13 +1398,14 @@ class MarkEngineServer {
           contextFactory: contextFactory,
         );
         final build = await builder.runBrief(
-          userText,
-          platform: _detectPlatform(userText),
+          briefPrompt,
+          platform: mode.appBuilderPlatform ?? _detectPlatform(briefPrompt),
           workspaceDir: session.directory,
           historyPrefix: history,
           isCancelled: () => handle.cancelled,
           onCompact: makeCompactionHandler(provider, selection.modelId),
           onEvent: handleEvent,
+          sessionId: session.id,
         );
         if (build.summary.isNotEmpty) {
           handleEvent(AgentTextEvent('\n\n${build.summary}'));
@@ -1222,15 +1414,27 @@ class MarkEngineServer {
           text: buf.toString(),
           stepsUsed: build.stepsUsed,
           toolCallsMade: 0,
-          finishReason: build.success ? 'done' : 'error',
+          finishReason: (build.success || build.awaitingUser)
+              ? 'done'
+              : 'error',
           estimatedInputTokens: 0,
           estimatedOutputTokens: 0,
         );
       }
 
-      final appRequest = _isAppBuildRequest(userText);
-      final runFuture = appRequest
-          ? runAppBuilder()
+      // Read-only/talk-only modes me AppBuilder band hai.
+      final appRequest = mode.allowsBuilding && _isAppBuildRequest(userText);
+      // Pehle ki build ka continuation ("continue", "live link do") bhi
+      // AppBuilder se guzre — asal request brief ke liye history se lo.
+      final continuation =
+          mode.allowsBuilding &&
+          !appRequest &&
+          isAppBuildContinuation(history, userText);
+      final briefPrompt = continuation
+          ? (originalBuildRequest(history) ?? userText)
+          : userText;
+      final runFuture = (appRequest || continuation)
+          ? runAppBuilder(briefPrompt)
           : runNormalLoop(provider, selection.modelId);
       var result = await runFuture.timeout(
         runTimeout,
@@ -1241,6 +1445,7 @@ class MarkEngineServer {
       // se ek dafa dobara koshish karo (key maujood ho to).
       if (result.finishReason == 'error' &&
           !appRequest &&
+          !continuation &&
           selection.modelId != 'openrouter/free' &&
           _isModelUnavailable(loopError)) {
         final fallbackKey = await keyProvider('openrouter');
@@ -1280,10 +1485,18 @@ class MarkEngineServer {
     } catch (e) {
       emitError('MarkEngineError', e.toString());
     } finally {
-      _activeRuns.remove(session.id);
-      _busySessions.remove(session.id);
-      _persist();
-      _emit('session.idle', {'sessionID': session.id});
+      // Sirf apna handle hatao — doosra parallel run chal raha ho to
+      // session busy rehti hai, idle tabhi jab aakhri run khatam ho.
+      final handles = _activeRuns[session.id];
+      handles?.remove(handle);
+      if (handles == null || handles.isEmpty) {
+        _activeRuns.remove(session.id);
+        _busySessions.remove(session.id);
+        _persist();
+        _emit('session.idle', {'sessionID': session.id});
+      } else {
+        _persist();
+      }
     }
   }
 

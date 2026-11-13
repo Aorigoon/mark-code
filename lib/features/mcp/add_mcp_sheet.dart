@@ -9,7 +9,10 @@ Future<bool?> showAddMcpSheet(BuildContext context) => showSmokedSheet<bool>(
       builder: (_) => const _AddMcpSheet(),
     );
 
-/// Form for a local (command + args + env) or remote (URL + headers) server.
+/// Form for a custom remote MCP server: name + URL + access token.
+/// Saved in opencode.json (`mcp` key) once the engine connects.
+/// Local (command) servers are not offered — they cannot run on the
+/// phone (no node), so they would only fail.
 class _AddMcpSheet extends StatefulWidget {
   const _AddMcpSheet();
 
@@ -18,29 +21,27 @@ class _AddMcpSheet extends StatefulWidget {
 }
 
 class _AddMcpSheetState extends State<_AddMcpSheet> {
-  bool _remote = true;
   bool _saving = false;
+  bool _tokenVisible = false;
   String? _error;
   final _name = TextEditingController();
-  final _command = TextEditingController();
-  final _args = TextEditingController();
-  final _env = TextEditingController();
   final _url = TextEditingController();
+  final _token = TextEditingController();
   final _headers = TextEditingController();
 
   @override
   void dispose() {
-    for (final c in [_name, _command, _args, _env, _url, _headers]) {
+    for (final c in [_name, _url, _token, _headers]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  /// Parses `KEY=value` (env) or `Key: value` (headers) lines.
-  static Map<String, String> _pairs(String text, String sep) {
+  /// Parses `Key: value` header lines.
+  static Map<String, String> _pairs(String text) {
     final out = <String, String>{};
     for (final line in text.split('\n')) {
-      final i = line.indexOf(sep);
+      final i = line.indexOf(':');
       if (i <= 0) continue;
       out[line.substring(0, i).trim()] = line.substring(i + 1).trim();
     }
@@ -50,21 +51,25 @@ class _AddMcpSheetState extends State<_AddMcpSheet> {
   Future<void> _save() async {
     final name = _name.text.trim();
     if (name.isEmpty) return setState(() => _error = 'Name is required');
-    final config = _remote
-        ? McpService.remoteConfig(_url.text.trim(), _pairs(_headers.text, ':'))
-        : McpService.localConfig(
-            [
-              _command.text.trim(),
-              ..._args.text.split(RegExp(r'\s+')).where((a) => a.isNotEmpty),
-            ],
-            _pairs(_env.text, '='),
-          );
+    final url = _url.text.trim();
+    final uri = Uri.tryParse(url);
+    if (uri == null || !(uri.isScheme('http') || uri.isScheme('https')) || uri.host.isEmpty) {
+      return setState(() => _error = 'Enter a valid server URL (http:// or https://)');
+    }
+    final headers = _pairs(_headers.text);
+    final token = _token.text.trim();
+    // Token becomes a Bearer header, unless the user already wrote an
+    // Authorization header themselves.
+    if (token.isNotEmpty &&
+        !headers.keys.any((k) => k.toLowerCase() == 'authorization')) {
+      headers['Authorization'] = 'Bearer $token';
+    }
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await McpService.add(name, config);
+      await McpService.add(name, McpService.remoteConfig(url, headers));
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       setState(() {
@@ -74,7 +79,9 @@ class _AddMcpSheetState extends State<_AddMcpSheet> {
     }
   }
 
-  Widget _field(TextEditingController c, String label, String hint, {int lines = 1, bool mono = false}) => Padding(
+  Widget _field(TextEditingController c, String label, String hint,
+          {int lines = 1, bool mono = false, bool obscure = false, Widget? suffix}) =>
+      Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Container(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -90,6 +97,7 @@ class _AddMcpSheetState extends State<_AddMcpSheet> {
               minLines: lines,
               maxLines: lines,
               autocorrect: false,
+              obscureText: obscure,
               style: TextStyle(fontSize: 15, color: AppColors.textPrimary, fontFamily: mono ? 'monospace' : null),
               decoration: InputDecoration(
                 isDense: true,
@@ -100,6 +108,8 @@ class _AddMcpSheetState extends State<_AddMcpSheet> {
                 contentPadding: const EdgeInsets.only(top: 4),
                 hintText: hint,
                 hintStyle: TextStyle(color: AppColors.textTertiary),
+                suffixIcon: suffix,
+                suffixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               ),
             ),
           ]),
@@ -122,42 +132,20 @@ class _AddMcpSheetState extends State<_AddMcpSheet> {
           Text('Add tools from any MCP server',
               textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: AppColors.textSecondary)),
           const SizedBox(height: 18),
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(color: AppColors.ink.withValues(alpha: 0.06), borderRadius: BorderRadius.circular(22)),
-            child: Row(children: [
-              for (final (v, l) in const [(true, 'Remote URL'), (false, 'Local command')])
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => setState(() => _remote = v),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      height: 36,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: _remote == v ? AppColors.accent : Colors.transparent,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Text(l,
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w500,
-                              color: _remote == v ? AppColors.onAccent : AppColors.textSecondary)),
-                    ),
-                  ),
-                ),
-            ]),
-          ),
-          const SizedBox(height: 14),
           _field(_name, 'Name', 'e.g. my-tools'),
-          if (_remote) ...[
-            _field(_url, 'Server URL', 'https://example.com/mcp', mono: true),
-            _field(_headers, 'Headers (optional)', 'Authorization: Bearer …', lines: 2, mono: true),
-          ] else ...[
-            _field(_command, 'Command', 'npx', mono: true),
-            _field(_args, 'Arguments', '-y @scope/server', mono: true),
-            _field(_env, 'Environment (optional)', 'API_KEY=…', lines: 2, mono: true),
-          ],
+          _field(_url, 'Server URL', 'https://example.com/mcp', mono: true),
+          _field(
+            _token,
+            'Access token (optional)',
+            'Paste your token — sent as Bearer auth',
+            mono: true,
+            obscure: !_tokenVisible,
+            suffix: IconButton(
+              icon: Icon(_tokenVisible ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 20),
+              onPressed: () => setState(() => _tokenVisible = !_tokenVisible),
+            ),
+          ),
+          _field(_headers, 'Extra headers (optional)', 'X-Custom-Header: value', lines: 2, mono: true),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 4, bottom: 4),

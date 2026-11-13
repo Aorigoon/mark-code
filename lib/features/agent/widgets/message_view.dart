@@ -13,6 +13,7 @@ import '../genui/ui_card_view.dart';
 import '../genui/rich_card_view.dart';
 import 'markdown_text.dart';
 import '../modes.dart';
+import '../state/agent_controller.dart';
 import 'chat_notice.dart';
 import 'sub_agent_page.dart';
 import 'step_sheet.dart';
@@ -269,6 +270,9 @@ class _AssistantTurnState extends State<AssistantTurn> {
   bool _open = false;
   Timer? _clock;
 
+  /// Commands page is se taaza process parts parhta hai (live).
+  List<OcPart> _latestProcess = const [];
+
   @override
   void initState() {
     super.initState();
@@ -335,6 +339,7 @@ class _AssistantTurnState extends State<AssistantTurn> {
       }
     }
     final answer = visible.skip(lastProcess + 1).whereType<OcTextPart>().toList();
+    _latestProcess = process;
     // Only the last step counts: a step the watchdog stopped and the AI then
     // continued from is part of one reply, not a stop.
     final last = widget.entries.isEmpty ? null : widget.entries.last;
@@ -380,9 +385,14 @@ class _AssistantTurnState extends State<AssistantTurn> {
               label: elapsed == null ? 'Working…' : 'Working · ${formatDuration(elapsed)}', fontSize: 14),
         ));
       }
-      for (final p in process) {
-        final w = _ProcessItem.of(p, active: true, isLast: identical(p, process.last) && answer.isEmpty);
-        if (w != null) children.add(w);
+      // Kaam chalte hue steps inline nahi dikhte — sirf jawab + ek
+      // chhoti chip (chal raha command + progress). Tap par Commands
+      // page khulta hai (live list).
+      if (process.isNotEmpty) {
+        children.add(_CommandsChip(
+          process: process,
+          onTap: () => openCommandsPage(context, () => _latestProcess),
+        ));
       }
     } else if (process.isNotEmpty) {
       children.add(InkWell(
@@ -523,6 +533,105 @@ class _Step extends StatelessWidget {
         onTap: () => part.isTask ? openSubAgentPage(context, part) : showStepSheet(context, part),
       );
 }
+
+/// Chhoti chip — run chalte hue jawab ke neeche dikhti hai: chal raha
+/// command + kitne ho gaye. Tap par Commands page khulta hai.
+class _CommandsChip extends StatelessWidget {
+  final List<OcPart> process;
+  final VoidCallback onTap;
+  const _CommandsChip({required this.process, required this.onTap});
+
+  String get _label {
+    OcToolPart? running;
+    var done = 0;
+    for (final p in process) {
+      if (p is OcToolPart) {
+        if (p.isActive) {
+          running = p;
+        } else {
+          done++;
+        }
+      }
+    }
+    if (running != null) return '${running.tool}…';
+    if (done > 0) return '$done command${done == 1 ? '' : 's'}';
+    return 'Thinking…';
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 2, bottom: 6),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceHigh,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  _label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.textTertiary),
+            ]),
+          ),
+        ),
+      );
+}
+
+/// Commands page — is turn ke saare steps (live list): har tool call,
+/// uska status aur output. Har row par tap karne se uska detail page
+/// khulta hai (StepPage).
+class CommandsPage extends StatelessWidget {
+  final List<OcPart> Function() getParts;
+  const CommandsPage({super.key, required this.getParts});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Commands')),
+      body: ListenableBuilder(
+        listenable: AgentController.instance.store,
+        builder: (context, _) {
+          final parts = getParts();
+          if (parts.isEmpty) {
+            return const Center(child: Text('Abhi koi command nahi chali.'));
+          }
+          return ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            children: [
+              for (final p in parts) ?_ProcessItem.of(p, active: true),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+Future<void> openCommandsPage(
+  BuildContext context,
+  List<OcPart> Function() getParts,
+) =>
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => CommandsPage(getParts: getParts)),
+    );
 
 /// Small file chip (attachments, generated files).
 class FileChip extends StatelessWidget {

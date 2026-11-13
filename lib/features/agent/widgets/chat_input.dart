@@ -62,17 +62,21 @@ class _ChatInputState extends State<ChatInput> {
               ),
             ),
             const SizedBox(width: 6),
-            widget.busy
-                ? IconButton.filledTonal(
-                    tooltip: 'Stop',
-                    icon: const Icon(Icons.stop_rounded),
-                    onPressed: widget.onStop,
-                  )
-                : IconButton.filled(
-                    tooltip: 'Send',
-                    icon: const Icon(Icons.arrow_upward_rounded),
-                    onPressed: widget.onSend,
-                  ),
+            // Run chalte hue bhi message bheja ja sakta hai (server
+            // parallel run chalata hai) — is liye busy me Stop ke
+            // saath Send bhi dikhta hai.
+            if (widget.busy)
+              IconButton.filledTonal(
+                tooltip: 'Stop',
+                icon: const Icon(Icons.stop_rounded),
+                onPressed: widget.onStop,
+              ),
+            if (widget.busy) const SizedBox(width: 6),
+            IconButton.filled(
+              tooltip: 'Send',
+              icon: const Icon(Icons.arrow_upward_rounded),
+              onPressed: widget.onSend,
+            ),
           ],
         ),
       ),
