@@ -32,6 +32,12 @@ class AgentTextEvent extends AgentEvent {
   const AgentTextEvent(this.text);
 }
 
+/// Reasoning model ki soch ka tukra — jawab nahi, UI me thinking block.
+class AgentReasoningEvent extends AgentEvent {
+  final String text;
+  const AgentReasoningEvent(this.text);
+}
+
 class AgentToolCallEvent extends AgentEvent {
   final ToolCall call;
   const AgentToolCallEvent(this.call);
@@ -80,9 +86,7 @@ class AgentResult {
 
 /// History ko chhota karne ka tareeqa — caller decide karta hai
 /// (chhote model se summarize, ya purani history kaatna).
-typedef CompactionHandler = Future<String> Function(
-  List<ChatMessage> messages,
-);
+typedef CompactionHandler = Future<String> Function(List<ChatMessage> messages);
 
 class AgentLoop {
   final ChatProvider provider;
@@ -165,9 +169,9 @@ class AgentLoop {
             : 'Pichli baat ka nichor maujood nahi (compaction handler nahi laga).';
         messages
           ..clear()
-          ..add(ChatMessage.system(
-            Constitution.compactedPrompt(summary: summary),
-          ));
+          ..add(
+            ChatMessage.system(Constitution.compactedPrompt(summary: summary)),
+          );
       }
 
       // Har request par constitution dobara — model bhool nahi sakta.
@@ -187,6 +191,9 @@ class AgentLoop {
           if (d.text != null) {
             text += d.text!;
             emit(AgentTextEvent(d.text!));
+          }
+          if (d.reasoning != null) {
+            emit(AgentReasoningEvent(d.reasoning!));
           }
           if (d.toolCall != null) calls.add(d.toolCall!);
         }
@@ -236,38 +243,44 @@ class AgentLoop {
       for (final call in calls) {
         callsMade++;
         emit(AgentToolCallEvent(call));
-        final validation =
-            ToolCallValidator.validate(call, toolDefs);
+        final validation = ToolCallValidator.validate(call, toolDefs);
         if (!validation.valid) {
           // Ghalat call — execute nahi, repair hint wapas.
-          messages.add(ChatMessage(
-            role: 'tool',
-            content: validation.repairHint,
-            toolCallId: call.id,
-          ));
+          messages.add(
+            ChatMessage(
+              role: 'tool',
+              content: validation.repairHint,
+              toolCallId: call.id,
+            ),
+          );
           emit(AgentToolResultEvent(call.name, false, 'Invalid call.'));
           continue;
         }
         final tool = toolByName[call.name]!;
         final perm = toolContext.permissionFor(call.name);
         if (perm == ToolPermission.denied) {
-          messages.add(ChatMessage(
-            role: 'tool',
-            content: 'Tool "${call.name}" denied hai (policy).',
-            toolCallId: call.id,
-          ));
+          messages.add(
+            ChatMessage(
+              role: 'tool',
+              content: 'Tool "${call.name}" denied hai (policy).',
+              toolCallId: call.id,
+            ),
+          );
           continue;
         }
         if (perm == ToolPermission.ask) {
           final ask = toolContext.onAskPermission;
-          final allowed =
-              ask != null ? await ask(tool, validation.args!) : false;
+          final allowed = ask != null
+              ? await ask(tool, validation.args!)
+              : false;
           if (!allowed) {
-            messages.add(ChatMessage(
-              role: 'tool',
-              content: 'User ne "${call.name}" allow nahi kiya.',
-              toolCallId: call.id,
-            ));
+            messages.add(
+              ChatMessage(
+                role: 'tool',
+                content: 'User ne "${call.name}" allow nahi kiya.',
+                toolCallId: call.id,
+              ),
+            );
             emit(AgentToolResultEvent(call.name, false, 'Denied by user.'));
             continue;
           }
@@ -282,11 +295,13 @@ class AgentLoop {
         } catch (e) {
           result = ToolResult.fail(e.toString());
         }
-        messages.add(ChatMessage(
-          role: 'tool',
-          content: truncateOutput(result.asMessage),
-          toolCallId: call.id,
-        ));
+        messages.add(
+          ChatMessage(
+            role: 'tool',
+            content: truncateOutput(result.asMessage),
+            toolCallId: call.id,
+          ),
+        );
         emit(AgentToolResultEvent(call.name, result.ok, result.asMessage));
       }
     }

@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:termoox/engine/design/design_tokens.dart';
 import 'package:termoox/engine/engine_config.dart';
+import 'package:termoox/engine/loop/agent_loop.dart';
 import 'package:termoox/engine/loop/state_machine.dart' as sm;
 import 'package:termoox/engine/loop/tool_call_validator.dart';
 import 'package:termoox/engine/providers/models_dev.dart';
@@ -11,10 +13,11 @@ import 'package:termoox/engine/providers/openai_compatible.dart';
 import 'package:termoox/engine/providers/provider.dart';
 import 'package:termoox/engine/providers/registry.dart';
 import 'package:termoox/engine/server/compat_server.dart';
+import 'package:termoox/engine/tools/command_runner.dart';
+import 'package:termoox/engine/tools/tool.dart';
 
 /// Khaali models.dev catalog — tests me asal 10 MB fetch nahi hota.
-ModelsDevCatalog emptyCatalog() =>
-    ModelsDevCatalog(fetcher: (_) async => '{}');
+ModelsDevCatalog emptyCatalog() => ModelsDevCatalog(fetcher: (_) async => '{}');
 
 void main() {
   group('ToolCallValidator', () {
@@ -130,10 +133,7 @@ void main() {
 
     test('ghalat transition throw karta hai', () {
       final c = sm.PhaseController();
-      expect(
-        () => c.transitionTo(sm.EnginePhase.execute),
-        throwsStateError,
-      );
+      expect(() => c.transitionTo(sm.EnginePhase.execute), throwsStateError);
       c.dispose();
     });
   });
@@ -174,56 +174,65 @@ void main() {
   });
 
   group('MarkEngineServer auth', () {
-    test('PUT /auth key save karta hai, GET /provider connected dikhata hai',
-        () async {
-      final keys = <String, String>{};
-      final server = MarkEngineServer(
-        config: const EngineConfig(workspaceDir: '/tmp'),
-        keyProvider: (id) async => keys[id],
-        keySaver: (id, key) async {
-          keys[id] = key;
-        },
-        contextFactory: (_) => throw UnimplementedError(),
-        modelsDevCatalog: emptyCatalog(),
-        // Network par nahi jana — is test me models se matlab nahi.
-        modelFetcher: (_, {apiKey}) async => <String, Object?>{},
-      );
-      await server.start(port: 0);
-      try {
-        final base = 'http://127.0.0.1:${server.port}';
-        final client = HttpClient();
-        // Pehle connected khaali hona chahiye.
-        final pre = await client.getUrl(Uri.parse('$base/provider'));
-        final preRes = await pre.close();
-        expect(preRes.statusCode, 200);
-        final preBody = jsonDecode(
-            await preRes.transform(utf8.decoder).join()) as Map<String, dynamic>;
-        expect((preBody['connected'] as List).contains('openrouter'), isFalse);
-        // PUT key (Providers screen ka flow).
-        final putReq = await client.putUrl(Uri.parse('$base/auth/openrouter'));
-        putReq.headers.contentType = ContentType.json;
-        putReq.write(jsonEncode({'type': 'api', 'key': 'sk-test-123'}));
-        final putRes = await putReq.close();
-        expect(putRes.statusCode, 200);
-        await putRes.drain<void>();
-        // Ab connected me openrouter hona chahiye.
-        final getReq = await client.getUrl(Uri.parse('$base/provider'));
-        final getRes = await getReq.close();
-        final body = jsonDecode(await getRes.transform(utf8.decoder).join())
-            as Map<String, dynamic>;
-        expect((body['connected'] as List).contains('openrouter'), isTrue);
-        // GET /auth me bhi dikhna chahiye.
-        final authReq = await client.getUrl(Uri.parse('$base/auth'));
-        final authRes = await authReq.close();
-        expect(authRes.statusCode, 200);
-        final authBody =
-            jsonDecode(await authRes.transform(utf8.decoder).join()) as List;
-        expect(authBody.any((e) => e['providerID'] == 'openrouter'), isTrue);
-        client.close();
-      } finally {
-        await server.stop();
-      }
-    });
+    test(
+      'PUT /auth key save karta hai, GET /provider connected dikhata hai',
+      () async {
+        final keys = <String, String>{};
+        final server = MarkEngineServer(
+          config: const EngineConfig(workspaceDir: '/tmp'),
+          keyProvider: (id) async => keys[id],
+          keySaver: (id, key) async {
+            keys[id] = key;
+          },
+          contextFactory: (_) => throw UnimplementedError(),
+          modelsDevCatalog: emptyCatalog(),
+          // Network par nahi jana — is test me models se matlab nahi.
+          modelFetcher: (_, {apiKey}) async => <String, Object?>{},
+        );
+        await server.start(port: 0);
+        try {
+          final base = 'http://127.0.0.1:${server.port}';
+          final client = HttpClient();
+          // Pehle connected khaali hona chahiye.
+          final pre = await client.getUrl(Uri.parse('$base/provider'));
+          final preRes = await pre.close();
+          expect(preRes.statusCode, 200);
+          final preBody =
+              jsonDecode(await preRes.transform(utf8.decoder).join())
+                  as Map<String, dynamic>;
+          expect(
+            (preBody['connected'] as List).contains('openrouter'),
+            isFalse,
+          );
+          // PUT key (Providers screen ka flow).
+          final putReq = await client.putUrl(
+            Uri.parse('$base/auth/openrouter'),
+          );
+          putReq.headers.contentType = ContentType.json;
+          putReq.write(jsonEncode({'type': 'api', 'key': 'sk-test-123'}));
+          final putRes = await putReq.close();
+          expect(putRes.statusCode, 200);
+          await putRes.drain<void>();
+          // Ab connected me openrouter hona chahiye.
+          final getReq = await client.getUrl(Uri.parse('$base/provider'));
+          final getRes = await getReq.close();
+          final body =
+              jsonDecode(await getRes.transform(utf8.decoder).join())
+                  as Map<String, dynamic>;
+          expect((body['connected'] as List).contains('openrouter'), isTrue);
+          // GET /auth me bhi dikhna chahiye.
+          final authReq = await client.getUrl(Uri.parse('$base/auth'));
+          final authRes = await authReq.close();
+          expect(authRes.statusCode, 200);
+          final authBody =
+              jsonDecode(await authRes.transform(utf8.decoder).join()) as List;
+          expect(authBody.any((e) => e['providerID'] == 'openrouter'), isTrue);
+          client.close();
+        } finally {
+          await server.stop();
+        }
+      },
+    );
 
     test('PUT /auth khaali key par 400 deta hai', () async {
       final server = MarkEngineServer(
@@ -237,7 +246,8 @@ void main() {
       try {
         final client = HttpClient();
         final req = await client.putUrl(
-            Uri.parse('http://127.0.0.1:${server.port}/auth/groq'));
+          Uri.parse('http://127.0.0.1:${server.port}/auth/groq'),
+        );
         req.headers.contentType = ContentType.json;
         req.write(jsonEncode({'type': 'api', 'key': ''}));
         final res = await req.close();
@@ -252,7 +262,9 @@ void main() {
 
   group('MarkEngineServer models', () {
     Future<Map<String, dynamic>> getProvider(
-        HttpClient client, String base) async {
+      HttpClient client,
+      String base,
+    ) async {
       final req = await client.getUrl(Uri.parse('$base/provider'));
       final res = await req.close();
       expect(res.statusCode, 200);
@@ -265,47 +277,52 @@ void main() {
       return all.firstWhere((p) => p['id'] == id) as Map<String, dynamic>;
     }
 
-    test('GET /provider live models dikhata hai, unconnected ko fallback',
-        () async {
-      final asked = <String>[];
-      final server = MarkEngineServer(
-        config: const EngineConfig(workspaceDir: '/tmp'),
-        keyProvider: (_) async => null,
-        contextFactory: (_) => throw UnimplementedError(),
-        modelsDevCatalog: emptyCatalog(),
-        modelFetcher: (info, {apiKey}) async {
-          asked.add(info.id);
-          return {
-            'openai/gpt-4o': {'id': 'openai/gpt-4o', 'name': 'GPT-4o'},
-            'openrouter/free': {
-              'id': 'openrouter/free',
-              'name': 'OpenRouter Free (auto)',
-            },
-          };
-        },
-      );
-      await server.start(port: 0);
-      try {
-        final base = 'http://127.0.0.1:${server.port}';
-        final client = HttpClient();
-        final body = await getProvider(client, base);
-        final or = providerFrom(body, 'openrouter');
-        final models = or['models'] as Map<String, dynamic>;
-        expect(models.keys, containsAll(['openai/gpt-4o', 'openrouter/free']));
-        expect(models['openai/gpt-4o']['name'], 'GPT-4o');
-        // Live sirf public/local lists se poocha gaya (OpenRouter +
-        // Ollama/vLLM); Groq connected nahi hai, is liye us se live
-        // nahi poocha gaya — us ko curated fallback milta hai.
-        expect(asked, containsAll(['openrouter', 'ollama', 'vllm']));
-        expect(asked, isNot(contains('groq')));
-        final groq = providerFrom(body, 'groq');
-        final groqModels = groq['models'] as Map<String, dynamic>;
-        expect(groqModels.keys, contains('openai/gpt-oss-120b'));
-        client.close();
-      } finally {
-        await server.stop();
-      }
-    });
+    test(
+      'GET /provider live models dikhata hai, unconnected ko fallback',
+      () async {
+        final asked = <String>[];
+        final server = MarkEngineServer(
+          config: const EngineConfig(workspaceDir: '/tmp'),
+          keyProvider: (_) async => null,
+          contextFactory: (_) => throw UnimplementedError(),
+          modelsDevCatalog: emptyCatalog(),
+          modelFetcher: (info, {apiKey}) async {
+            asked.add(info.id);
+            return {
+              'openai/gpt-4o': {'id': 'openai/gpt-4o', 'name': 'GPT-4o'},
+              'openrouter/free': {
+                'id': 'openrouter/free',
+                'name': 'OpenRouter Free (auto)',
+              },
+            };
+          },
+        );
+        await server.start(port: 0);
+        try {
+          final base = 'http://127.0.0.1:${server.port}';
+          final client = HttpClient();
+          final body = await getProvider(client, base);
+          final or = providerFrom(body, 'openrouter');
+          final models = or['models'] as Map<String, dynamic>;
+          expect(
+            models.keys,
+            containsAll(['openai/gpt-4o', 'openrouter/free']),
+          );
+          expect(models['openai/gpt-4o']['name'], 'GPT-4o');
+          // Live sirf public/local lists se poocha gaya (OpenRouter +
+          // Ollama/vLLM); Groq connected nahi hai, is liye us se live
+          // nahi poocha gaya — us ko curated fallback milta hai.
+          expect(asked, containsAll(['openrouter', 'ollama', 'vllm']));
+          expect(asked, isNot(contains('groq')));
+          final groq = providerFrom(body, 'groq');
+          final groqModels = groq['models'] as Map<String, dynamic>;
+          expect(groqModels.keys, contains('openai/gpt-oss-120b'));
+          client.close();
+        } finally {
+          await server.stop();
+        }
+      },
+    );
 
     test('fetcher fail ho to fallback models aate hain', () async {
       final server = MarkEngineServer(
@@ -384,25 +401,31 @@ void main() {
     /// server band karte hain, phir [done] par mile hue events check karte
     /// hain. Phone par flush() se events foran milte hain.
     Future<
-        ({
-          List<Map<String, dynamic>> events,
-          Future<void> done,
-          Future<void> Function() close,
-        })> openSse(HttpClient client, String base) async {
+      ({
+        List<Map<String, dynamic>> events,
+        Future<void> done,
+        Future<void> Function() close,
+      })
+    >
+    openSse(HttpClient client, String base) async {
       final req = await client.getUrl(Uri.parse('$base/event'));
       final res = await req.close();
       final events = <Map<String, dynamic>>[];
-      final sub = res.transform(utf8.decoder).transform(const LineSplitter())
+      final sub = res
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
           .listen(
-        (line) {
-          if (line.startsWith('data: ')) {
-            events.add(jsonDecode(line.substring(6)) as Map<String, dynamic>);
-          }
-        },
-        // Error `done` future se aayega (await wali jagah fail hoga);
-        // yahan handle na karo to unhandled error test ko foran maar deta hai.
-        onError: (_) {},
-      );
+            (line) {
+              if (line.startsWith('data: ')) {
+                events.add(
+                  jsonDecode(line.substring(6)) as Map<String, dynamic>,
+                );
+              }
+            },
+            // Error `done` future se aayega (await wali jagah fail hoga);
+            // yahan handle na karo to unhandled error test ko foran maar deta hai.
+            onError: (_) {},
+          );
       return (
         events: events,
         done: sub.asFuture<void>(),
@@ -440,139 +463,158 @@ void main() {
       return server;
     }
 
-    test('session.created {type, properties.info} shakal me aata hai',
-        () async {
-      final server = await startServer();
-      try {
-        final base = 'http://127.0.0.1:${server.port}';
-        final client = HttpClient();
-        final sse = await openSse(client, base);
-        final created = await postJson(
-            client, '$base/session', {'title': 'Test chat'});
-        expect(created['id'], isNotEmpty);
-        await Future.delayed(const Duration(milliseconds: 300));
-        await server.stop();
-        await sse.done.timeout(const Duration(seconds: 5));
-        final ev = sse.events
-            .firstWhere((e) => e['type'] == 'session.created');
-        // Client sirf properties parhta hai — flat fields drop ho jate hain.
-        expect(ev.containsKey('properties'), isTrue);
-        final info =
-            (ev['properties'] as Map<String, dynamic>)['info'] as Map;
-        expect(info['id'], created['id']);
-        expect(info['title'], 'Test chat');
-        await sse.close();
-        client.close();
-      } finally {
-        await server.stop();
-      }
-    });
+    test(
+      'session.created {type, properties.info} shakal me aata hai',
+      () async {
+        final server = await startServer();
+        try {
+          final base = 'http://127.0.0.1:${server.port}';
+          final client = HttpClient();
+          final sse = await openSse(client, base);
+          final created = await postJson(client, '$base/session', {
+            'title': 'Test chat',
+          });
+          expect(created['id'], isNotEmpty);
+          await Future.delayed(const Duration(milliseconds: 300));
+          await server.stop();
+          await sse.done.timeout(const Duration(seconds: 5));
+          final ev = sse.events.firstWhere(
+            (e) => e['type'] == 'session.created',
+          );
+          // Client sirf properties parhta hai — flat fields drop ho jate hain.
+          expect(ev.containsKey('properties'), isTrue);
+          final info =
+              (ev['properties'] as Map<String, dynamic>)['info'] as Map;
+          expect(info['id'], created['id']);
+          expect(info['title'], 'Test chat');
+          await sse.close();
+          client.close();
+        } finally {
+          await server.stop();
+        }
+      },
+    );
 
-    test('prompt_async model Map par crash nahi karta, idle zaroor aata hai',
-        () async {
-      final server = await startServer();
-      try {
-        final base = 'http://127.0.0.1:${server.port}';
-        final client = HttpClient();
-        final sse = await openSse(client, base);
-        final created = await postJson(
-            client, '$base/session', {'title': 'Prompt test'});
-        final sid = created['id'] as String;
-        // Client model ko Map bhejta hai — pehle String cast TypeError
-        // phainkta tha aur run khaamoshi se mar jata tha.
-        await postJson(client, '$base/session/$sid/prompt_async', {
-          'parts': [
-            {'type': 'text', 'text': 'hello mark'},
-          ],
-          'model': {'providerID': 'openrouter', 'modelID': 'openrouter/free'},
-        });
-        // No-key raasta foran khatam hota hai; run poora hone do.
-        await Future.delayed(const Duration(milliseconds: 500));
-        // Status ab idle honi chahiye (run khatam ho gaya).
-        final stReq = await client.getUrl(Uri.parse('$base/session/status'));
-        final stRes = await stReq.close();
-        final stBody = jsonDecode(await stRes.transform(utf8.decoder).join())
-            as Map<String, dynamic>;
-        expect((stBody[sid] as Map)['type'], 'idle');
-        await server.stop();
-        await sse.done.timeout(const Duration(seconds: 5));
-        final types = sse.events.map((e) => e['type']).toList();
-        // User message + part, busy status, assistant message, error
-        // (key nahi hai), phir idle — sab aane chahiye.
-        expect(types, contains('message.updated'));
-        expect(types, contains('message.part.updated'));
-        expect(types, contains('session.status'));
-        expect(types, contains('session.error'));
-        expect(types, contains('session.idle'));
-        final userMsg = sse.events.firstWhere(
-          (e) =>
-              e['type'] == 'message.updated' &&
-              (e['properties'] as Map)['info']['role'] == 'user',
-        );
-        expect((userMsg['properties'] as Map)['info']['sessionID'], sid);
-        final err = sse.events
-            .firstWhere((e) => e['type'] == 'session.error');
-        final errProps = err['properties'] as Map<String, dynamic>;
-        expect(errProps['sessionID'], sid);
-        expect((errProps['error'] as Map)['name'], 'MissingApiKey');
-        await sse.close();
-        client.close();
-      } finally {
-        await server.stop();
-      }
-    });
+    test(
+      'prompt_async model Map par crash nahi karta, idle zaroor aata hai',
+      () async {
+        final server = await startServer();
+        try {
+          final base = 'http://127.0.0.1:${server.port}';
+          final client = HttpClient();
+          final sse = await openSse(client, base);
+          final created = await postJson(client, '$base/session', {
+            'title': 'Prompt test',
+          });
+          final sid = created['id'] as String;
+          // Client model ko Map bhejta hai — pehle String cast TypeError
+          // phainkta tha aur run khaamoshi se mar jata tha.
+          await postJson(client, '$base/session/$sid/prompt_async', {
+            'parts': [
+              {'type': 'text', 'text': 'hello mark'},
+            ],
+            'model': {'providerID': 'openrouter', 'modelID': 'openrouter/free'},
+          });
+          // No-key raasta foran khatam hota hai; run poora hone do.
+          await Future.delayed(const Duration(milliseconds: 500));
+          // Status ab idle honi chahiye (run khatam ho gaya).
+          final stReq = await client.getUrl(Uri.parse('$base/session/status'));
+          final stRes = await stReq.close();
+          final stBody =
+              jsonDecode(await stRes.transform(utf8.decoder).join())
+                  as Map<String, dynamic>;
+          expect((stBody[sid] as Map)['type'], 'idle');
+          await server.stop();
+          await sse.done.timeout(const Duration(seconds: 5));
+          final types = sse.events.map((e) => e['type']).toList();
+          // User message + part, busy status, assistant message, error
+          // (key nahi hai), phir idle — sab aane chahiye.
+          expect(types, contains('message.updated'));
+          expect(types, contains('message.part.updated'));
+          expect(types, contains('session.status'));
+          expect(types, contains('session.error'));
+          expect(types, contains('session.idle'));
+          final userMsg = sse.events.firstWhere(
+            (e) =>
+                e['type'] == 'message.updated' &&
+                (e['properties'] as Map)['info']['role'] == 'user',
+          );
+          expect((userMsg['properties'] as Map)['info']['sessionID'], sid);
+          final err = sse.events.firstWhere(
+            (e) => e['type'] == 'session.error',
+          );
+          final errProps = err['properties'] as Map<String, dynamic>;
+          expect(errProps['sessionID'], sid);
+          expect((errProps['error'] as Map)['name'], 'MissingApiKey');
+          await sse.close();
+          client.close();
+        } finally {
+          await server.stop();
+        }
+      },
+    );
 
-    test('GET /session/:id/message top-level [{info, parts}] list deta hai',
-        () async {
-      final server = await startServer();
-      try {
-        final base = 'http://127.0.0.1:${server.port}';
-        final client = HttpClient();
-        final created = await postJson(
-            client, '$base/session', {'title': 'History test'});
-        final sid = created['id'] as String;
-        await postJson(client, '$base/session/$sid/prompt_async', {
-          'parts': [
-            {'type': 'text', 'text': 'doosra message'},
-          ],
-        });
-        // Run khatam hone do (no-key raasta foran khatam hota hai).
-        await Future.delayed(const Duration(milliseconds: 300));
-        final req =
-            await client.getUrl(Uri.parse('$base/session/$sid/message'));
-        final res = await req.close();
-        expect(res.statusCode, 200);
-        final body =
-            jsonDecode(await res.transform(utf8.decoder).join()) as List;
-        expect(body.length, 2);
-        final userEntry = body[0] as Map<String, dynamic>;
-        expect((userEntry['info'] as Map)['role'], 'user');
-        expect((userEntry['info'] as Map)['id'], isNotEmpty);
-        expect(
+    test(
+      'GET /session/:id/message top-level [{info, parts}] list deta hai',
+      () async {
+        final server = await startServer();
+        try {
+          final base = 'http://127.0.0.1:${server.port}';
+          final client = HttpClient();
+          final created = await postJson(client, '$base/session', {
+            'title': 'History test',
+          });
+          final sid = created['id'] as String;
+          await postJson(client, '$base/session/$sid/prompt_async', {
+            'parts': [
+              {'type': 'text', 'text': 'doosra message'},
+            ],
+          });
+          // Run khatam hone do (no-key raasta foran khatam hota hai).
+          await Future.delayed(const Duration(milliseconds: 300));
+          final req = await client.getUrl(
+            Uri.parse('$base/session/$sid/message'),
+          );
+          final res = await req.close();
+          expect(res.statusCode, 200);
+          final body =
+              jsonDecode(await res.transform(utf8.decoder).join()) as List;
+          expect(body.length, 2);
+          final userEntry = body[0] as Map<String, dynamic>;
+          expect((userEntry['info'] as Map)['role'], 'user');
+          expect((userEntry['info'] as Map)['id'], isNotEmpty);
+          expect(
             ((userEntry['info'] as Map)['time'] as Map)['created'] as int,
-            greaterThan(0));
-        final parts = userEntry['parts'] as List;
-        expect(parts.length, 1);
-        expect((parts[0] as Map)['type'], 'text');
-        expect((parts[0] as Map)['text'], 'doosra message');
-        expect((parts[0] as Map)['messageID'],
-            (userEntry['info'] as Map)['id']);
-        final asstEntry = body[1] as Map<String, dynamic>;
-        expect((asstEntry['info'] as Map)['role'], 'assistant');
-        // ?limit=1 sirf aakhri message de.
-        final limReq = await client
-            .getUrl(Uri.parse('$base/session/$sid/message?limit=1'));
-        final limRes = await limReq.close();
-        final limBody = jsonDecode(await limRes.transform(utf8.decoder).join())
-            as List;
-        expect(limBody.length, 1);
-        expect((limBody[0] as Map<String, dynamic>)['info']['role'],
-            'assistant');
-        client.close();
-      } finally {
-        await server.stop();
-      }
-    });
+            greaterThan(0),
+          );
+          final parts = userEntry['parts'] as List;
+          expect(parts.length, 1);
+          expect((parts[0] as Map)['type'], 'text');
+          expect((parts[0] as Map)['text'], 'doosra message');
+          expect(
+            (parts[0] as Map)['messageID'],
+            (userEntry['info'] as Map)['id'],
+          );
+          final asstEntry = body[1] as Map<String, dynamic>;
+          expect((asstEntry['info'] as Map)['role'], 'assistant');
+          // ?limit=1 sirf aakhri message de.
+          final limReq = await client.getUrl(
+            Uri.parse('$base/session/$sid/message?limit=1'),
+          );
+          final limRes = await limReq.close();
+          final limBody =
+              jsonDecode(await limRes.transform(utf8.decoder).join()) as List;
+          expect(limBody.length, 1);
+          expect(
+            (limBody[0] as Map<String, dynamic>)['info']['role'],
+            'assistant',
+          );
+          client.close();
+        } finally {
+          await server.stop();
+        }
+      },
+    );
 
     test('PATCH rename + DELETE session.deleted {info} bhejte hain', () async {
       final server = await startServer();
@@ -580,16 +622,17 @@ void main() {
         final base = 'http://127.0.0.1:${server.port}';
         final client = HttpClient();
         final sse = await openSse(client, base);
-        final created = await postJson(
-            client, '$base/session', {'title': 'Purana naam'});
+        final created = await postJson(client, '$base/session', {
+          'title': 'Purana naam',
+        });
         final sid = created['id'] as String;
         final patchReq = await client.patchUrl(Uri.parse('$base/session/$sid'));
         patchReq.headers.contentType = ContentType.json;
         patchReq.write(jsonEncode({'title': 'Naya naam'}));
         final patchRes = await patchReq.close();
         expect(patchRes.statusCode, 200);
-        final patched = jsonDecode(
-            await patchRes.transform(utf8.decoder).join()) as Map;
+        final patched =
+            jsonDecode(await patchRes.transform(utf8.decoder).join()) as Map;
         expect(patched['title'], 'Naya naam');
         final delReq = await client.deleteUrl(Uri.parse('$base/session/$sid'));
         final delRes = await delReq.close();
@@ -598,15 +641,17 @@ void main() {
         await Future.delayed(const Duration(milliseconds: 300));
         await server.stop();
         await sse.done.timeout(const Duration(seconds: 5));
-        final updated = sse.events
-            .firstWhere((e) => e['type'] == 'session.updated');
+        final updated = sse.events.firstWhere(
+          (e) => e['type'] == 'session.updated',
+        );
         expect(
-            ((updated['properties'] as Map)['info'] as Map)['title'],
-            'Naya naam');
-        final del = sse.events
-            .firstWhere((e) => e['type'] == 'session.deleted');
-        expect(
-            ((del['properties'] as Map)['info'] as Map)['id'], sid);
+          ((updated['properties'] as Map)['info'] as Map)['title'],
+          'Naya naam',
+        );
+        final del = sse.events.firstWhere(
+          (e) => e['type'] == 'session.deleted',
+        );
+        expect(((del['properties'] as Map)['info'] as Map)['id'], sid);
         await sse.close();
         client.close();
       } finally {
@@ -634,48 +679,65 @@ void main() {
       expect(ProviderCatalog.byId('fireworks-ai'), isNotNull);
       expect(ProviderCatalog.byId('moonshot'), isNull);
       expect(ProviderCatalog.byId('moonshotai'), isNotNull);
-      expect(ProviderCatalog.byId('openrouter')!.baseUrl,
-          'https://openrouter.ai/api/v1');
-      expect(ProviderCatalog.byId('zai')!.baseUrl,
-          'https://api.z.ai/api/paas/v4');
+      expect(
+        ProviderCatalog.byId('openrouter')!.baseUrl,
+        'https://openrouter.ai/api/v1',
+      );
+      expect(
+        ProviderCatalog.byId('zai')!.baseUrl,
+        'https://api.z.ai/api/paas/v4',
+      );
     });
 
     test('215 providers chat ke liye available hain', () {
-      final available =
-          ProviderCatalog.all.where((p) => p.availableNow).length;
+      final available = ProviderCatalog.all.where((p) => p.availableNow).length;
       expect(available, 215);
     });
 
     test('build() openai-compatible provider banata hai', () {
-      final p = ProviderRegistry.build(
-          providerId: '302ai', apiKey: 'test-key');
+      final p = ProviderRegistry.build(providerId: '302ai', apiKey: 'test-key');
       expect(p.id, '302ai');
     });
 
-    test('build() native/template/oauth providers par saaf error deta hai',
-        () {
+    test('build() native/template/oauth providers par saaf error deta hai', () {
       expect(
-        () => ProviderRegistry.build(
-            providerId: 'anthropic', apiKey: 'test-key'),
-        throwsA(isA<ProviderException>().having(
-            (e) => e.message, 'message', contains('Phase 2'))),
+        () =>
+            ProviderRegistry.build(providerId: 'anthropic', apiKey: 'test-key'),
+        throwsA(
+          isA<ProviderException>().having(
+            (e) => e.message,
+            'message',
+            contains('Phase 2'),
+          ),
+        ),
       );
       expect(
         () => ProviderRegistry.build(
-            providerId: 'databricks', apiKey: 'test-key'),
-        throwsA(isA<ProviderException>().having(
-            (e) => e.message, 'message', contains('extra setup'))),
+          providerId: 'databricks',
+          apiKey: 'test-key',
+        ),
+        throwsA(
+          isA<ProviderException>().having(
+            (e) => e.message,
+            'message',
+            contains('extra setup'),
+          ),
+        ),
       );
       expect(
-        () => ProviderRegistry.build(
-            providerId: 'chatgpt', apiKey: 'test-key'),
+        () => ProviderRegistry.build(providerId: 'chatgpt', apiKey: 'test-key'),
         throwsA(isA<ProviderException>()),
       );
       expect(
-        () => ProviderRegistry.build(
-            providerId: 'koi-nahi', apiKey: 'test-key'),
-        throwsA(isA<ProviderException>().having(
-            (e) => e.message, 'message', contains('Unknown provider'))),
+        () =>
+            ProviderRegistry.build(providerId: 'koi-nahi', apiKey: 'test-key'),
+        throwsA(
+          isA<ProviderException>().having(
+            (e) => e.message,
+            'message',
+            contains('Unknown provider'),
+          ),
+        ),
       );
     });
   });
@@ -727,15 +789,17 @@ void main() {
       expect(parseModelsDevCatalog('not json'), isEmpty);
     });
 
-    test('fetch fail ho to catalog khaali rehta hai, throw nahi hota',
-        () async {
-      final catalog = ModelsDevCatalog(
-        fetcher: (_) async => throw const SocketException('offline'),
-      );
-      await catalog.loadForTest();
-      expect(catalog.isLoaded, isFalse);
-      expect(catalog.current, isEmpty);
-    });
+    test(
+      'fetch fail ho to catalog khaali rehta hai, throw nahi hota',
+      () async {
+        final catalog = ModelsDevCatalog(
+          fetcher: (_) async => throw const SocketException('offline'),
+        );
+        await catalog.loadForTest();
+        expect(catalog.isLoaded, isFalse);
+        expect(catalog.current, isEmpty);
+      },
+    );
 
     test('GET /provider catalog + live models merge karta hai', () async {
       final catalog = ModelsDevCatalog(fetcher: (_) async => sample);
@@ -765,12 +829,13 @@ void main() {
         final req = await client.getUrl(Uri.parse('$base/provider'));
         final res = await req.close();
         expect(res.statusCode, 200);
-        final body = jsonDecode(await res.transform(utf8.decoder).join())
-            as Map<String, dynamic>;
+        final body =
+            jsonDecode(await res.transform(utf8.decoder).join())
+                as Map<String, dynamic>;
         final all = body['all'] as List;
         expect(all.length, 239);
-        Map<String, dynamic> providerFrom(String id) => all
-            .firstWhere((p) => p['id'] == id) as Map<String, dynamic>;
+        Map<String, dynamic> providerFrom(String id) =>
+            all.firstWhere((p) => p['id'] == id) as Map<String, dynamic>;
         // Groq connected nahi hai, phir bhi catalog se models dikhte hain.
         final groq = providerFrom('groq');
         final groqModels = groq['models'] as Map<String, dynamic>;
@@ -789,4 +854,431 @@ void main() {
       }
     });
   });
+
+  group('Session persistence', () {
+    Future<Map<String, dynamic>> postJson(
+      HttpClient client,
+      String url,
+      Map<String, Object?> body,
+    ) async {
+      final req = await client.postUrl(Uri.parse(url));
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode(body));
+      final res = await req.close();
+      expect(res.statusCode, 201);
+      return jsonDecode(await res.transform(utf8.decoder).join())
+          as Map<String, dynamic>;
+    }
+
+    Future<dynamic> getJson(HttpClient client, String url) async {
+      final req = await client.getUrl(Uri.parse(url));
+      final res = await req.close();
+      expect(res.statusCode, 200);
+      return jsonDecode(await res.transform(utf8.decoder).join());
+    }
+
+    Future<MarkEngineServer> startServer({String? sessionsFile}) async {
+      final server = MarkEngineServer(
+        config: const EngineConfig(workspaceDir: '/tmp'),
+        keyProvider: (_) async => null,
+        contextFactory: (_) => throw UnimplementedError(),
+        modelsDevCatalog: emptyCatalog(),
+        modelFetcher: (_, {apiKey}) async => <String, Object?>{},
+        sessionsFile: sessionsFile,
+      );
+      await server.start(port: 0);
+      return server;
+    }
+
+    test(
+      'sessions.json me save hoti hain, restart par wapas aati hain',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('mark-sessions-');
+        try {
+          final file = '${dir.path}/mark-engine/sessions.json';
+          final server = await startServer(sessionsFile: file);
+          late final String sid;
+          try {
+            final base = 'http://127.0.0.1:${server.port}';
+            final client = HttpClient();
+            final created = await postJson(client, '$base/session', {});
+            sid = created['id'] as String;
+            expect(created['title'], 'New session');
+            await postJson(client, '$base/session/$sid/prompt_async', {
+              'parts': [
+                {'type': 'text', 'text': 'Hello world this is a test'},
+              ],
+            });
+            // Run khatam hone do (no-key raasta foran khatam hota hai).
+            await Future.delayed(const Duration(milliseconds: 500));
+            final msgs =
+                await getJson(client, '$base/session/$sid/message') as List;
+            expect(msgs.length, 2);
+            // File me dono messages aa jayein (persist fire-and-forget hai).
+            for (var i = 0; i < 30; i++) {
+              try {
+                final saved =
+                    jsonDecode(await File(file).readAsString())
+                        as Map<String, dynamic>;
+                final sessions = saved['sessions'] as List;
+                if (sessions.isNotEmpty &&
+                    (sessions[0]['messages'] as List).length == 2) {
+                  break;
+                }
+              } catch (_) {}
+              await Future.delayed(const Duration(milliseconds: 100));
+            }
+            client.close();
+          } finally {
+            await server.stop();
+          }
+          // Restart — nayi server wahi file parhti hai.
+          final server2 = await startServer(sessionsFile: file);
+          try {
+            final base = 'http://127.0.0.1:${server2.port}';
+            final client = HttpClient();
+            final list = await getJson(client, '$base/session') as List;
+            expect(list.length, 1);
+            expect(list[0]['id'], sid);
+            // Pehle message se title bana.
+            expect(list[0]['title'], 'Hello world this is a test');
+            final msgs =
+                await getJson(client, '$base/session/$sid/message') as List;
+            expect(msgs.length, 2);
+            expect(msgs[0]['info']['role'], 'user');
+            expect(msgs[0]['parts'][0]['text'], 'Hello world this is a test');
+            expect(msgs[1]['info']['role'], 'assistant');
+            client.close();
+          } finally {
+            await server2.stop();
+          }
+        } finally {
+          await dir.delete(recursive: true);
+        }
+      },
+    );
+
+    test('kharab sessions.json server ko nahi rokta', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-sessions-');
+      try {
+        final file = '${dir.path}/sessions.json';
+        await File(file).writeAsString('{yeh json nahi hai');
+        final server = await startServer(sessionsFile: file);
+        try {
+          final base = 'http://127.0.0.1:${server.port}';
+          final client = HttpClient();
+          final list = await getJson(client, '$base/session') as List;
+          expect(list, isEmpty);
+          client.close();
+        } finally {
+          await server.stop();
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
+  group('OpenAICompatibleProvider timeouts', () {
+    /// Atakne wala fake LLM server — headers bhej kar chup ho jata hai
+    /// (free models ka stall jaisa).
+    Future<HttpServer> startStallingServer() async {
+      final server = await HttpServer.bind('127.0.0.1', 0);
+      server.listen((req) async {
+        req.response.headers.contentType = ContentType('text', 'event-stream');
+        await req.response.flush();
+        // Kabhi jawab nahi — connection khula rehta hai.
+        await Future.delayed(const Duration(minutes: 5));
+      });
+      return server;
+    }
+
+    test('stall hone par TimeoutException aata hai', () async {
+      final llm = await startStallingServer();
+      try {
+        final provider = OpenAICompatibleProvider(
+          id: 'stall',
+          label: 'Stall',
+          baseUrl: 'http://127.0.0.1:${llm.port}/v1',
+          apiKey: 'x',
+          firstByteTimeout: const Duration(seconds: 2),
+          stallTimeout: const Duration(milliseconds: 300),
+        );
+        await expectLater(
+          provider.chatStream(model: 'm', messages: const []).toList(),
+          throwsA(isA<TimeoutException>()),
+        );
+      } finally {
+        await llm.close(force: true);
+      }
+    });
+
+    test('cancelActive atakaa hua stream band karta hai', () async {
+      final llm = await startStallingServer();
+      try {
+        final provider = OpenAICompatibleProvider(
+          id: 'stall',
+          label: 'Stall',
+          baseUrl: 'http://127.0.0.1:${llm.port}/v1',
+          apiKey: 'x',
+          firstByteTimeout: const Duration(seconds: 10),
+          stallTimeout: const Duration(seconds: 60),
+        );
+        final done = Completer<void>();
+        final sub = provider
+            .chatStream(model: 'm', messages: const [])
+            .listen(
+              (_) {},
+              onError: (_) {
+                if (!done.isCompleted) done.complete();
+              },
+              onDone: () {
+                if (!done.isCompleted) done.complete();
+              },
+            );
+        await Future.delayed(const Duration(milliseconds: 200));
+        provider.cancelActive();
+        await done.future.timeout(const Duration(seconds: 5));
+        await sub.cancel();
+      } finally {
+        await llm.close(force: true);
+      }
+    });
+
+    test('reasoning_content delta alag se aata hai', () async {
+      final llm = await HttpServer.bind('127.0.0.1', 0);
+      llm.listen((req) async {
+        req.response.headers.contentType = ContentType('text', 'event-stream');
+        req.response.write(
+          'data: {"choices":[{"delta":{"reasoning_content":"soch raha hun"}}]}\n\n',
+        );
+        req.response.write(
+          'data: {"choices":[{"delta":{"content":"jawab"},"finish_reason":"stop"}]}\n\n',
+        );
+        req.response.write('data: [DONE]\n\n');
+        await req.response.close();
+      });
+      try {
+        final provider = OpenAICompatibleProvider(
+          id: 't',
+          label: 'T',
+          baseUrl: 'http://127.0.0.1:${llm.port}/v1',
+          apiKey: 'x',
+        );
+        final deltas = await provider
+            .chatStream(model: 'm', messages: const [])
+            .toList();
+        expect(
+          deltas.where((d) => d.reasoning != null).map((d) => d.reasoning),
+          ['soch raha hun'],
+        );
+        expect(deltas.where((d) => d.text != null).map((d) => d.text), [
+          'jawab',
+        ]);
+      } finally {
+        await llm.close(force: true);
+      }
+    });
+  });
+
+  group('Abort aur run timeout', () {
+    Future<Map<String, dynamic>> postJson(
+      HttpClient client,
+      String url,
+      Map<String, Object?> body, {
+      int expectStatus = 201,
+    }) async {
+      final req = await client.postUrl(Uri.parse(url));
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode(body));
+      final res = await req.close();
+      expect(res.statusCode, expectStatus);
+      return jsonDecode(await res.transform(utf8.decoder).join())
+          as Map<String, dynamic>;
+    }
+
+    Future<dynamic> getJson(HttpClient client, String url) async {
+      final req = await client.getUrl(Uri.parse(url));
+      final res = await req.close();
+      expect(res.statusCode, 200);
+      return jsonDecode(await res.transform(utf8.decoder).join());
+    }
+
+    Future<MarkEngineServer> startServer({
+      Future<ToolContext> Function(String)? contextFactory,
+      Duration? runTimeout,
+    }) async {
+      final server = MarkEngineServer(
+        config: const EngineConfig(workspaceDir: '/tmp'),
+        // Key maujood hai — run contextFactory tak pohanchta hai.
+        keyProvider: (_) async => 'fake-key',
+        contextFactory:
+            contextFactory ??
+            (_) async => ToolContext(
+              workspaceDir: '/tmp',
+              runner: NativeCommandRunner(),
+            ),
+        modelsDevCatalog: emptyCatalog(),
+        modelFetcher: (_, {apiKey}) async => <String, Object?>{},
+        runTimeout: runTimeout ?? const Duration(minutes: 15),
+      );
+      await server.start(port: 0);
+      return server;
+    }
+
+    test(
+      'abort foran idle karta hai, run khatam hone ka intezar nahi',
+      () async {
+        // contextFactory kabhi wapas nahi aata — run bootstrap me atka hai.
+        final server = await startServer(
+          contextFactory: (_) => Completer<ToolContext>().future,
+        );
+        try {
+          final base = 'http://127.0.0.1:${server.port}';
+          final client = HttpClient();
+          final created = await postJson(client, '$base/session', {});
+          final sid = created['id'] as String;
+          await postJson(client, '$base/session/$sid/prompt_async', {
+            'parts': [
+              {'type': 'text', 'text': 'hello'},
+            ],
+          });
+          await Future.delayed(const Duration(milliseconds: 300));
+          // Run busy hai (bootstrap me atka).
+          var st = await getJson(client, '$base/session/status') as Map;
+          expect((st[sid] as Map)['type'], 'busy');
+          // Abort — foran idle.
+          await postJson(
+            client,
+            '$base/session/$sid/abort',
+            {},
+            expectStatus: 200,
+          );
+          st = await getJson(client, '$base/session/status') as Map;
+          expect((st[sid] as Map)['type'], 'idle');
+          client.close();
+        } finally {
+          await server.stop();
+        }
+      },
+    );
+
+    test(
+      'runTimeout ke baad bootstrap-atka run error + idle deta hai',
+      () async {
+        final server = await startServer(
+          contextFactory: (_) => Completer<ToolContext>().future,
+          runTimeout: const Duration(seconds: 1),
+        );
+        try {
+          final base = 'http://127.0.0.1:${server.port}';
+          final client = HttpClient();
+          final created = await postJson(client, '$base/session', {});
+          final sid = created['id'] as String;
+          await postJson(client, '$base/session/$sid/prompt_async', {
+            'parts': [
+              {'type': 'text', 'text': 'hello'},
+            ],
+          });
+          // 1s timeout + thora waqt — run khatam ho jana chahiye.
+          await Future.delayed(const Duration(seconds: 2));
+          final st = await getJson(client, '$base/session/status') as Map;
+          expect((st[sid] as Map)['type'], 'idle');
+          final msgs =
+              await getJson(client, '$base/session/$sid/message') as List;
+          expect(msgs.length, 2);
+          expect(
+            msgs[1]['parts'][0]['text'],
+            contains('Workspace tayyar nahi hua'),
+          );
+          client.close();
+        } finally {
+          await server.stop();
+        }
+      },
+    );
+  });
+
+  group('AgentLoop cancel aur reasoning', () {
+    ToolContext testCtx() =>
+        ToolContext(workspaceDir: '/tmp', runner: NativeCommandRunner());
+
+    test('isCancelled agle step par loop rokta hai', () async {
+      var cancelled = false;
+      var calls = 0;
+      final provider = _ScriptedProvider((call) async* {
+        calls = call;
+        if (call == 1) {
+          // Pehli call ke baad cancel — loop agle step par rukna chahiye.
+          cancelled = true;
+          yield const ChatDelta(
+            toolCall: ToolCall(
+              id: 'c1',
+              name: 'ghost_tool',
+              argumentsJson: '{}',
+            ),
+          );
+        } else {
+          yield const ChatDelta(text: 'kabhi nahi aana chahiye');
+        }
+      });
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+        isCancelled: () => cancelled,
+      );
+      final result = await loop.run(systemPrompt: 'sys', history: const []);
+      expect(result.finishReason, 'cancelled');
+      expect(calls, 1);
+    });
+
+    test('reasoning delta AgentReasoningEvent banta hai', () async {
+      final provider = _ScriptedProvider((_) async* {
+        yield const ChatDelta(reasoning: 'pehle socho');
+        yield const ChatDelta(text: 'jawab');
+      });
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+      );
+      final events = <AgentEvent>[];
+      final result = await loop.run(
+        systemPrompt: 'sys',
+        history: const [],
+        onEvent: events.add,
+      );
+      expect(result.text, 'jawab');
+      expect(events.whereType<AgentReasoningEvent>().map((e) => e.text), [
+        'pehle socho',
+      ]);
+    });
+  });
+}
+
+/// Script wala fake provider — har call par tay shuda deltas deta hai.
+class _ScriptedProvider extends ChatProvider {
+  final Stream<ChatDelta> Function(int call) _script;
+  var _calls = 0;
+  _ScriptedProvider(this._script);
+
+  @override
+  String get id => 'scripted';
+  @override
+  String get label => 'Scripted';
+
+  @override
+  Stream<ChatDelta> chatStream({
+    required String model,
+    required List<ChatMessage> messages,
+    List<ToolDefinition> tools = const [],
+    double temperature = 0.2,
+    int? maxTokens,
+  }) {
+    _calls++;
+    return _script(_calls);
+  }
 }

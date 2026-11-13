@@ -36,13 +36,41 @@ class OpenAICompatibleProvider implements ChatProvider {
   final String apiKey; // memory me hi rehti hai, kabhi log nahi hoti
   final Map<String, String> extraHeaders;
 
+  /// Pehla jawab (headers) aane ka waqt — free models queue me hote hain,
+  /// is liye 120s. Is se zyada ho to stream error ke saath khatam.
+  final Duration firstByteTimeout;
+
+  /// Do chunks ke beech ka waqt — provider beech me atak jaye (connection
+  /// khula, data nahi) to 60s baad TimeoutException. Is timeout ke baghair
+  /// `await for` hamesha ke liye atak jata tha aur UI "Working" par hi
+  /// reh jata tha (2026-11-13 wala bug).
+  final Duration stallTimeout;
+
+  /// TCP connect ka waqt.
+  final Duration connectTimeout;
+
+  /// Is waqt chal rahe HTTP clients — cancelActive() inhe band karta hai.
+  final Set<HttpClient> _activeClients = {};
+
   OpenAICompatibleProvider({
     required this.id,
     required this.label,
     required this.baseUrl,
     required this.apiKey,
     this.extraHeaders = const {},
+    this.firstByteTimeout = const Duration(seconds: 120),
+    this.stallTimeout = const Duration(seconds: 60),
+    this.connectTimeout = const Duration(seconds: 30),
   });
+
+  @override
+  void cancelActive() {
+    for (final c in List.of(_activeClients)) {
+      try {
+        c.close(force: true);
+      } catch (_) {}
+    }
+  }
 
   @override
   Stream<ChatDelta> chatStream({
@@ -53,6 +81,8 @@ class OpenAICompatibleProvider implements ChatProvider {
     int? maxTokens,
   }) async* {
     final client = HttpClient();
+    client.connectionTimeout = connectTimeout;
+    _activeClients.add(client);
     try {
       final uri = Uri.parse('$baseUrl/chat/completions');
       final req = await client.postUrl(uri);
@@ -72,34 +102,39 @@ class OpenAICompatibleProvider implements ChatProvider {
       if (maxTokens != null) body['max_tokens'] = maxTokens;
       req.add(utf8.encode(jsonEncode(body)));
 
-      final resp = await req.close();
+      final resp = await req.close().timeout(firstByteTimeout);
       if (resp.statusCode == 401 || resp.statusCode == 403) {
         final text = await resp.transform(utf8.decoder).join();
         throw ProviderAuthException(
-            'Key reject hui ($id, ${resp.statusCode}). ${_errorHint(text)}');
+          'Key reject hui ($id, ${resp.statusCode}). ${_errorHint(text)}',
+        );
       }
       if (resp.statusCode == 429) {
         final retry = resp.headers.value('retry-after');
         throw ProviderRateLimitException(
           'Rate limit ($id). ${retry != null ? '$retry s baad dobara koshish karein.' : ''}',
-          retry != null
-              ? Duration(seconds: int.tryParse(retry) ?? 60)
-              : null,
+          retry != null ? Duration(seconds: int.tryParse(retry) ?? 60) : null,
         );
       }
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
         final text = await resp.transform(utf8.decoder).join();
         throw ProviderException(
-            '$label error ${resp.statusCode}: ${_errorHint(text)}',
-            resp.statusCode);
+          '$label error ${resp.statusCode}: ${_errorHint(text)}',
+          resp.statusCode,
+        );
       }
 
       // Streaming tool calls tukron me aati hain — index ke hisab se joro.
       final pendingCalls = <int, _PartialCall>{};
       String? finishReason;
+      // Har line ke beech stallTimeout — provider beech me chup ho jaye
+      // to TimeoutException (loop use error result me badal deta hai aur
+      // server `session.idle` bhejta hai; Working kabhi atak kar nahi rehta).
+      // Reasoning lines bhi timer reset karti hain (wo bhi lines hi hain).
       final lines = resp
           .transform(utf8.decoder)
-          .transform(const LineSplitter());
+          .transform(const LineSplitter())
+          .timeout(stallTimeout);
       await for (final line in lines) {
         final chunk = parseSseDataLine(line);
         if (chunk == null) continue;
@@ -113,6 +148,14 @@ class OpenAICompatibleProvider implements ChatProvider {
         final text = delta['content'] as String?;
         if (text != null && text.isNotEmpty) {
           yield ChatDelta(text: text);
+        }
+        // Reasoning models ki soch — chhupani nahi, UI me thinking block
+        // banti hai (aur watchdog ki quiet timer bhi reset hoti hai).
+        final reasoning =
+            delta['reasoning_content'] as String? ??
+            delta['reasoning'] as String?;
+        if (reasoning != null && reasoning.isNotEmpty) {
+          yield ChatDelta(reasoning: reasoning);
         }
         final toolCalls = delta['tool_calls'] as List?;
         if (toolCalls != null) {
@@ -148,6 +191,7 @@ class OpenAICompatibleProvider implements ChatProvider {
         yield ChatDelta(finishReason: finishReason);
       }
     } finally {
+      _activeClients.remove(client);
       client.close(force: true);
     }
   }

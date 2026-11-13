@@ -14,6 +14,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../engine/engine_config.dart';
@@ -37,8 +38,7 @@ enum EngineChoice {
 }
 
 extension EngineChoiceLabel on EngineChoice {
-  String get label =>
-      this == EngineChoice.mark ? 'Mark Engine' : 'OpenCode';
+  String get label => this == EngineChoice.mark ? 'Mark Engine' : 'OpenCode';
 }
 
 /// Dono engines ka supervisor — UI sirf is se baat karta hai.
@@ -82,10 +82,7 @@ class EngineSupervisor extends ChangeNotifier {
     await stop();
     _choice = c;
     final p = await SharedPreferences.getInstance();
-    await p.setString(
-      _kChoice,
-      c == EngineChoice.mark ? 'mark' : 'openCode',
-    );
+    await p.setString(_kChoice, c == EngineChoice.mark ? 'mark' : 'openCode');
     notifyListeners();
   }
 
@@ -100,14 +97,14 @@ class EngineSupervisor extends ChangeNotifier {
   String get statusLabel => isMark ? _markStatusLabel : _oc.statusLabel;
 
   String get _markStatusLabel => switch (_markStatus) {
-        ServerStatus.stopped => 'Mark Engine stopped',
-        ServerStatus.preparing => 'Preparing Linux…',
-        ServerStatus.downloading => 'Starting Mark Engine…',
-        ServerStatus.installing => 'Starting Mark Engine…',
-        ServerStatus.starting => 'Starting Mark Engine…',
-        ServerStatus.running => 'Mark Engine ready · v0.1.0',
-        ServerStatus.error => _markError ?? 'Something went wrong',
-      };
+    ServerStatus.stopped => 'Mark Engine stopped',
+    ServerStatus.preparing => 'Preparing Linux…',
+    ServerStatus.downloading => 'Starting Mark Engine…',
+    ServerStatus.installing => 'Starting Mark Engine…',
+    ServerStatus.starting => 'Starting Mark Engine…',
+    ServerStatus.running => 'Mark Engine ready · v0.1.0',
+    ServerStatus.error => _markError ?? 'Something went wrong',
+  };
 
   bool get isRunning => status == ServerStatus.running;
   bool get isBusy => _busy != null || (!isMark && _oc.isBusy);
@@ -218,18 +215,31 @@ class EngineSupervisor extends ChangeNotifier {
     _markServer = null;
     _setMark(ServerStatus.preparing);
     try {
+      // Sessions ki disk file — is ke baghair app restart par saari
+      // chats gayab ho jati hain (server sirf memory me rakhta tha).
+      String? sessionsFile;
+      try {
+        final dir = await getApplicationSupportDirectory();
+        sessionsFile = '${dir.path}/mark-engine/sessions.json';
+      } catch (_) {
+        // Support dir na mile to purana behaviour (memory only).
+      }
       final config = const EngineConfig(workspaceDir: '/root/projects');
       final server = MarkEngineServer(
         config: config,
+        sessionsFile: sessionsFile,
         keyProvider: (providerId) async {
           await SecretStore.instance.load();
-          return SecretStore.instance
-              .valueOf('${providerId.toUpperCase()}_API_KEY');
+          return SecretStore.instance.valueOf(
+            '${providerId.toUpperCase()}_API_KEY',
+          );
         },
         keySaver: (providerId, key) async {
           await SecretStore.instance.load();
-          await SecretStore.instance
-              .save('${providerId.toUpperCase()}_API_KEY', key);
+          await SecretStore.instance.save(
+            '${providerId.toUpperCase()}_API_KEY',
+            key,
+          );
         },
         contextFactory: (guestDir) async {
           final env = await BootstrapService.bootstrap();
@@ -259,7 +269,8 @@ class EngineSupervisor extends ChangeNotifier {
       }
       _setMark(
         ServerStatus.error,
-        error: 'Port 4096 pehle se kisi aur ke paas hai ($e). '
+        error:
+            'Port 4096 pehle se kisi aur ke paas hai ($e). '
             'Purani Mark app band karo ya phone restart karo, phir Retry dabao.',
       );
     } catch (e) {

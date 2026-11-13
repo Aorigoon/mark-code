@@ -110,6 +110,15 @@ CLI + MCP, beta) ke components Flutter me nahi chalte. Is liye:
   models models.dev catalog se (8,570 chat models, 24h cache, background
   fetch) + connected providers ke liye live `/models` merge. Native
   adapters abhi baaqi hain (neeche).
+- [x] Phase 1.6 — Persistence + Working-stuck fix (2026-11-13): sessions
+  + messages `sessions.json` me save hote hain (atomic write, restart
+  par load; kharab file server ko nahi rokta); pehle message se title
+  banta hai. LLM stream par stall timeout (60s beech me chup) +
+  first-byte timeout (120s) + run backstop (15 min) — Working kabhi
+  atak kar nahi rehta. Abort ab asli cancel hai (provider stream band +
+  loop rukta hai). Reasoning deltas thinking block me dikhte hain
+  (`reasoning_content`). Model sheet me sirf connected providers ke
+  models. 42 engine tests.
 - [ ] Phase 2 — Wiring: engine selector se app me Mark Engine on/off;
   proot command runner (mobile shell tools); native adapters: Anthropic,
   Gemini, Bedrock (SigV4), Azure, Vertex, Cloudflare x2, AISDK x7,

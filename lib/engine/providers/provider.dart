@@ -23,7 +23,7 @@ class ChatMessage {
   const ChatMessage.user(String text) : this(role: 'user', content: text);
 
   ChatMessage.assistant(String text, [List<ToolCall>? calls])
-      : this(role: 'assistant', content: text, toolCalls: calls);
+    : this(role: 'assistant', content: text, toolCalls: calls);
 
   Map<String, Object?> toJson() {
     final m = <String, Object?>{'role': role};
@@ -40,7 +40,8 @@ class ChatMessage {
 class ToolCall {
   final String id;
   final String name;
-  final String argumentsJson; // raw JSON string (streaming me tukron me aata hai)
+  final String
+  argumentsJson; // raw JSON string (streaming me tukron me aata hai)
 
   const ToolCall({
     required this.id,
@@ -49,10 +50,10 @@ class ToolCall {
   });
 
   Map<String, Object?> toJson() => {
-        'id': id,
-        'type': 'function',
-        'function': {'name': name, 'arguments': argumentsJson},
-      };
+    'id': id,
+    'type': 'function',
+    'function': {'name': name, 'arguments': argumentsJson},
+  };
 }
 
 /// Tool ki definition — model ko di jati hai (JSON Schema style).
@@ -68,13 +69,13 @@ class ToolDefinition {
   });
 
   Map<String, Object?> toJson() => {
-        'type': 'function',
-        'function': {
-          'name': name,
-          'description': description,
-          'parameters': parameters,
-        },
-      };
+    'type': 'function',
+    'function': {
+      'name': name,
+      'description': description,
+      'parameters': parameters,
+    },
+  };
 }
 
 /// Streaming delta — text ka tukra ya tool-call ka tukra.
@@ -82,8 +83,16 @@ class ChatDelta {
   final String? text;
   final ToolCall? toolCall; // partial bhi ho sakta hai (arguments adhure)
   final String? finishReason; // stop | tool_calls | length | null
+  /// Reasoning model ki soch (`reasoning_content` delta) — jawab nahi,
+  /// UI me "thinking" block me dikhti hai.
+  final String? reasoning;
 
-  const ChatDelta({this.text, this.toolCall, this.finishReason});
+  const ChatDelta({
+    this.text,
+    this.toolCall,
+    this.finishReason,
+    this.reasoning,
+  });
 }
 
 /// Poora (non-streaming) jawab.
@@ -118,13 +127,18 @@ class ProviderAuthException extends ProviderException {
 class ProviderRateLimitException extends ProviderException {
   final Duration? retryAfter;
   const ProviderRateLimitException(String message, [this.retryAfter])
-      : super(message, 429);
+    : super(message, 429);
 }
 
 /// Kisi bhi LLM provider ka contract.
 abstract class ChatProvider {
   String get id; // 'openrouter', 'groq', ...
   String get label;
+
+  /// Chal rahi stream ko zabardasti band karo (abort). Default kuch nahi
+  /// karta — HTTP wale providers apna client band karte hain, jis se
+  /// stream foran khatam ho jati hai.
+  void cancelActive() {}
 
   /// Streaming chat — agent loop isi ko use karta hai.
   Stream<ChatDelta> chatStream({
