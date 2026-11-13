@@ -533,6 +533,13 @@ class MarkEngineServer {
           info,
           apiKey: key,
         );
+        if (live.isNotEmpty) {
+          // Live list hi sach hai: catalog me jo model live me nahi hai wo
+          // mar chuka hai (free models roz rotate hote hain) — hata do
+          // taake user mara hua model chun hi na sake. Live khaali ho to
+          // catalog rehne do (transient khaali jawab sab kuch na mita de).
+          merged.removeWhere((id, _) => !live.containsKey(id));
+        }
         for (final e in live.entries) {
           merged.putIfAbsent(e.key, () => e.value);
         }
@@ -602,6 +609,9 @@ class MarkEngineServer {
     _sseClients.add(controller);
     _sseHandlers.add(done);
     controller.add(': connected\n\n');
+    // Client is par sessions + busy chats ke messages dobara parhta hai —
+    // reconnect ke beech khoye hue events ki kami poori ho jati hai.
+    _emit('server.connected', {});
     try {
       await for (final line in controller.stream) {
         res.write(line);
@@ -844,13 +854,22 @@ class MarkEngineServer {
     }
 
     void emitError(String name, String message) {
-      if (assistantMsg.content.isEmpty) assistantMsg.content = message;
+      var text = message;
+      // Model mar gaya ho to user ko seedha rasta batao — raw 404 se
+      // samajh nahi aata ke karna kya hai.
+      final lower = message.toLowerCase();
+      if (lower.contains('no longer available') ||
+          (lower.contains('404') && lower.contains('openrouter'))) {
+        text =
+            '$message\n\nYe model OpenRouter par khatam ho gaya hai — Model picker se doosra model chuno.';
+      }
+      if (assistantMsg.content.isEmpty) assistantMsg.content = text;
       emitTextPart(assistantMsg.content);
       _emit('session.error', {
         'sessionID': session.id,
         'error': {
           'name': name,
-          'data': {'message': message},
+          'data': {'message': text},
         },
       });
     }

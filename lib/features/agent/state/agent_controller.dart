@@ -62,7 +62,8 @@ class AgentController extends ChangeNotifier {
     watchdog.start();
     if (await server.checkHealth()) {
       await refreshAll();
-    } else if (settings.autoStart && settings.baseUrl == OpenCodeClient.defaultBaseUrl) {
+    } else if (settings.autoStart &&
+        settings.baseUrl == OpenCodeClient.defaultBaseUrl) {
       unawaited(server.start());
     }
   }
@@ -118,10 +119,21 @@ class AgentController extends ChangeNotifier {
 
   void _onEvent(OcEvent e) {
     if (e.type == 'server.connected') {
-      refreshSessions();
+      unawaited(_resyncAfterConnect());
       return;
     }
     store.apply(e);
+  }
+
+  /// SSE (dobara) connect hua — beech me khoye hue events ki kami poori
+  /// karo: pehle sessions + statuses server se, phir jo chats abhi bhi
+  /// busy hain un ke messages (warna Working atka rehta hai aur watchdog
+  /// khatam shuda run ko dobara shuru kar deta hai).
+  Future<void> _resyncAfterConnect() async {
+    await refreshSessions();
+    for (final id in store.busySessionIds) {
+      unawaited(loadMessages(id));
+    }
   }
 
   Future<T?> _guard<T>(Future<T> Function() action) async {
@@ -145,15 +157,15 @@ class AgentController extends ChangeNotifier {
   static Future<void> Function()? onRefreshSessions;
 
   Future<void> refreshSessions() => _guard(() async {
-        final dir = client.directory;
-        await onRefreshSessions?.call().catchError((_) {});
-        final list = await client.listSessions();
-        // The scope changed while this was on its way: its own refresh follows.
-        if (client.directory != dir) return;
-        store.setSessions(list);
-        unawaited(_saveSessionCache(dir, list));
-        store.setStatuses(await client.sessionStatus());
-      });
+    final dir = client.directory;
+    await onRefreshSessions?.call().catchError((_) {});
+    final list = await client.listSessions();
+    // The scope changed while this was on its way: its own refresh follows.
+    if (client.directory != dir) return;
+    store.setSessions(list);
+    unawaited(_saveSessionCache(dir, list));
+    store.setStatuses(await client.sessionStatus());
+  });
 
   // ------------------------------------------------------ chat list cache
 
@@ -175,7 +187,10 @@ class AgentController extends ChangeNotifier {
         if (j is Map) {
           j.forEach((k, v) {
             if (v is List) {
-              _sessionCache['$k'] = v.map(OcSession.fromJson).where((s) => s.id.isNotEmpty).toList();
+              _sessionCache['$k'] = v
+                  .map(OcSession.fromJson)
+                  .where((s) => s.id.isNotEmpty)
+                  .toList();
             }
           });
         }
@@ -191,7 +206,8 @@ class AgentController extends ChangeNotifier {
   void _applySessionCache(String? dir) {
     if (store.sessionsLoaded) return;
     final cached = _sessionCache[_scopeKey(dir)];
-    if (cached != null && cached.isNotEmpty) store.setSessions(cached, cached: true);
+    if (cached != null && cached.isNotEmpty)
+      store.setSessions(cached, cached: true);
   }
 
   /// A deleted chat never comes back from the saved list on the next launch.
@@ -202,20 +218,26 @@ class AgentController extends ChangeNotifier {
       _sessionCache[e.key] = kept;
     }
     final dir = client.directory;
-    unawaited(_saveSessionCache(dir, _sessionCache[_scopeKey(dir)] ?? const []));
+    unawaited(
+      _saveSessionCache(dir, _sessionCache[_scopeKey(dir)] ?? const []),
+    );
   }
 
   Future<void> _saveSessionCache(String? dir, List<OcSession> list) async {
     final hidden = store.hidden;
-    final roots = list.where((s) => !s.isChild && !hidden.contains(s.id)).toList()
-      ..sort((a, b) => (b.updated ?? DateTime(0)).compareTo(a.updated ?? DateTime(0)));
+    final roots =
+        list.where((s) => !s.isChild && !hidden.contains(s.id)).toList()..sort(
+          (a, b) =>
+              (b.updated ?? DateTime(0)).compareTo(a.updated ?? DateTime(0)),
+        );
     _sessionCache[_scopeKey(dir)] = roots.take(_sessionCacheMax).toList();
     try {
       final p = await SharedPreferences.getInstance();
       await p.setString(
         _sessionCacheKey,
         jsonEncode({
-          for (final e in _sessionCache.entries) e.key: [for (final s in e.value) s.toJson()],
+          for (final e in _sessionCache.entries)
+            e.key: [for (final s in e.value) s.toJson()],
         }),
       );
     } catch (_) {}
@@ -236,33 +258,37 @@ class AgentController extends ChangeNotifier {
     });
     if (ok) {
       _catalogTries = 0;
-      if (lastError != null && lastError!.contains('/config/providers')) lastError = null;
+      if (lastError != null && lastError!.contains('/config/providers'))
+        lastError = null;
       return;
     }
     if (_catalogTries++ >= 40 || !server.isRunning) {
       _catalogTries = 0;
       return;
     }
-    _catalogRetry = Timer(const Duration(seconds: 3), () => unawaited(refreshCatalog()));
+    _catalogRetry = Timer(
+      const Duration(seconds: 3),
+      () => unawaited(refreshCatalog()),
+    );
   }
 
   Future<void> _loadCatalog() async {
-        final results = await Future.wait([
-          client.configProviders(),
-          client.commands().catchError((_) => <OcCommand>[]),
-          client.agents().catchError((_) => <OcAgent>[]),
-          client.mcpStatus().catchError((_) => <OcMcpServer>[]),
-        ]);
-        providers = results[0] as OcProviderCatalog;
-        commands = results[1] as List<OcCommand>;
-        agents = results[2] as List<OcAgent>;
-        mcpServers = results[3] as List<OcMcpServer>;
-        if (selectedModel == null) {
-          // Fall back to the server default for the first configured provider.
-          final def = providers.defaults.entries.firstOrNull;
-          selectedModelRef = def == null ? null : '${def.key}/${def.value}';
-        }
-        notifyListeners();
+    final results = await Future.wait([
+      client.configProviders(),
+      client.commands().catchError((_) => <OcCommand>[]),
+      client.agents().catchError((_) => <OcAgent>[]),
+      client.mcpStatus().catchError((_) => <OcMcpServer>[]),
+    ]);
+    providers = results[0] as OcProviderCatalog;
+    commands = results[1] as List<OcCommand>;
+    agents = results[2] as List<OcAgent>;
+    mcpServers = results[3] as List<OcMcpServer>;
+    if (selectedModel == null) {
+      // Fall back to the server default for the first configured provider.
+      final def = providers.defaults.entries.firstOrNull;
+      selectedModelRef = def == null ? null : '${def.key}/${def.value}';
+    }
+    notifyListeners();
   }
 
   /// Re-reads the server's slash commands (skills the AI adds show up here).
@@ -274,8 +300,8 @@ class AgentController extends ChangeNotifier {
   }
 
   Future<void> loadMessages(String sessionId) => _guard(() async {
-        store.setMessages(sessionId, await client.messages(sessionId));
-      });
+    store.setMessages(sessionId, await client.messages(sessionId));
+  });
 
   void selectModel(OcModel model) {
     selectedModelRef = model.ref;
@@ -316,34 +342,40 @@ class AgentController extends ChangeNotifier {
 
   /// Reverts the chat to just before [messageId] (OpenCode keeps it undoable).
   Future<void> revertTo(String sessionId, String messageId) => _guard(() async {
-        await client.revert(sessionId, messageId: messageId);
-        store.upsertSession(await client.getSession(sessionId));
-      });
+    await client.revert(sessionId, messageId: messageId);
+    store.upsertSession(await client.getSession(sessionId));
+  });
 
   Future<OcSession?> createSession({String? title}) => _guard(() async {
-        final s = await client.createSession(title: title);
-        store.upsertSession(s);
-        store.setMessages(s.id, []);
-        return s;
-      });
+    final s = await client.createSession(title: title);
+    store.upsertSession(s);
+    store.setMessages(s.id, []);
+    return s;
+  });
 
   Future<void> renameSession(String id, String title) => _guard(() async {
-        store.upsertSession(await client.renameSession(id, title));
-      });
+    store.upsertSession(await client.renameSession(id, title));
+  });
 
   Future<void> deleteSession(String id) => _guard(() async {
-        await client.deleteSession(id, inDirectory: store.session(id)?.directory);
-        store.removeSession(id);
-        _forgetCachedSession(id);
-      });
+    await client.deleteSession(id, inDirectory: store.session(id)?.directory);
+    store.removeSession(id);
+    _forgetCachedSession(id);
+  });
 
   /// Sends a prompt; false when the server refused it (see [lastError]).
   ///
   /// [model] (`provider/model`) and [variant] override the chat's picked
   /// model (a schedule's chat uses the schedule's own); [extraSystem] is
   /// added to the system instructions.
-  Future<bool> send(String sessionId, String text,
-          {String? agent, List<Json> files = const [], ModelChoice? model, String? extraSystem}) async =>
+  Future<bool> send(
+    String sessionId,
+    String text, {
+    String? agent,
+    List<Json> files = const [],
+    ModelChoice? model,
+    String? extraSystem,
+  }) async =>
       await _guard(() async {
         store.clearError(sessionId);
         // A schedule's model that is no longer configured falls back to the
@@ -351,25 +383,76 @@ class AgentController extends ChangeNotifier {
         final picked = model == null ? null : providers.findRef(model.ref);
         final m = picked ?? selectedModel;
         final dir = store.session(sessionId)?.directory;
-        final memory = projectMemoryInstructions((dir == null || dir.isEmpty) ? client.directory : dir);
-        await client.promptAsync(sessionId,
-            text: text,
-            providerId: m?.providerId,
-            modelId: m?.id,
-            agent: agent ?? settings.agent,
-            variant: picked == null ? selectedVariant : (picked.variants.contains(model!.variant) ? model.variant : null),
-            system: (memory == null && extraSystem == null) ? null : [?memory, ?extraSystem].join('\n\n'),
-            files: files);
+        final memory = projectMemoryInstructions(
+          (dir == null || dir.isEmpty) ? client.directory : dir,
+        );
+        watchdog.clearUserStop(sessionId);
+        final created = await client.promptAsync(
+          sessionId,
+          text: text,
+          providerId: m?.providerId,
+          modelId: m?.id,
+          agent: agent ?? settings.agent,
+          variant: picked == null
+              ? selectedVariant
+              : (picked.variants.contains(model!.variant)
+                    ? model.variant
+                    : null),
+          system: (memory == null && extraSystem == null)
+              ? null
+              : [?memory, ?extraSystem].join('\n\n'),
+          files: files,
+        );
+        // Bheja hua message jawab se foran store me lagao — sirf SSE event
+        // par bharosa tha, aur event kho jane par message gayab rehta tha
+        // (dobara kholne par hi dikhta tha). Server wala event bhi aaye to
+        // upsert wahi id dobara lagata hai, duplicate nahi banta.
+        final createdId = asString(created['id']);
+        if (createdId.isNotEmpty) {
+          store.apply(OcEvent('message.updated', {'info': created}));
+          if (text.isNotEmpty) {
+            store.apply(
+              OcEvent('message.part.updated', {
+                'part': {
+                  'id': 'prt_$createdId',
+                  'sessionID': sessionId,
+                  'messageID': createdId,
+                  'type': 'text',
+                  'text': text,
+                },
+              }),
+            );
+          }
+        }
         return true;
       }) ??
       false;
 
-  Future<void> runCommand(String sessionId, OcCommand cmd, String args, {ModelChoice? model}) => _guard(() async {
-        await client.runCommand(sessionId,
-            command: cmd.name, arguments: args, model: model?.ref ?? selectedModelRef, agent: cmd.agent ?? settings.agent);
-      });
+  Future<void> runCommand(
+    String sessionId,
+    OcCommand cmd,
+    String args, {
+    ModelChoice? model,
+  }) => _guard(() async {
+    await client.runCommand(
+      sessionId,
+      command: cmd.name,
+      arguments: args,
+      model: model?.ref ?? selectedModelRef,
+      agent: cmd.agent ?? settings.agent,
+    );
+  });
 
-  Future<void> abort(String sessionId) => _guard(() => client.abort(sessionId));
+  /// Run roko. POST kamyab ho to Working foran band karo — `session.idle`
+  /// event ka intezar nahi (SSE gap me wo kho jaye to pill hamesha atka
+  /// rehta hai aur watchdog dobara run shuru kar deta hai). [byWatchdog]
+  /// true ho to watchdog ki apni recovery hai, user ka stop nahi.
+  Future<void> abort(String sessionId, {bool byWatchdog = false}) =>
+      _guard(() async {
+        await client.abort(sessionId);
+        store.apply(OcEvent('session.idle', {'sessionID': sessionId}));
+        if (!byWatchdog) watchdog.noteUserStop(sessionId);
+      });
 
   Future<bool> summarize(String sessionId) async {
     final m = selectedModel;
@@ -379,52 +462,70 @@ class AgentController extends ChangeNotifier {
       return false;
     }
     return await _guard(() async {
-          await client.summarize(sessionId, providerId: m.providerId, modelId: m.id);
+          await client.summarize(
+            sessionId,
+            providerId: m.providerId,
+            modelId: m.id,
+          );
           return true;
         }) ??
         false;
   }
 
-  Future<OcSession?> fork(String sessionId, {String? messageId}) => _guard(() async {
+  Future<OcSession?> fork(String sessionId, {String? messageId}) =>
+      _guard(() async {
         final s = await client.fork(sessionId, messageId: messageId);
         store.upsertSession(s);
         return s;
       });
 
   Future<void> revertLast(String sessionId) => _guard(() async {
-        final users = store.messages(sessionId).where((e) => e.info.isUser).toList();
-        if (users.isEmpty) return;
-        await client.revert(sessionId, messageId: users.last.info.id);
-        store.upsertSession(await client.getSession(sessionId));
-      });
+    final users = store
+        .messages(sessionId)
+        .where((e) => e.info.isUser)
+        .toList();
+    if (users.isEmpty) return;
+    await client.revert(sessionId, messageId: users.last.info.id);
+    store.upsertSession(await client.getSession(sessionId));
+  });
 
   Future<void> unrevert(String sessionId) => _guard(() async {
-        await client.unrevert(sessionId);
-        store.upsertSession(await client.getSession(sessionId));
-        await loadMessages(sessionId);
-      });
+    await client.unrevert(sessionId);
+    store.upsertSession(await client.getSession(sessionId));
+    await loadMessages(sessionId);
+  });
 
-  Future<List<OcFileDiff>> diff(String sessionId) async => await _guard(() => client.diff(sessionId)) ?? const [];
+  Future<List<OcFileDiff>> diff(String sessionId) async =>
+      await _guard(() => client.diff(sessionId)) ?? const [];
 
-  Future<void> answerPermission(OcPermission p, String response) => _guard(() async {
+  Future<void> answerPermission(OcPermission p, String response) =>
+      _guard(() async {
         await client.respondPermission(p.sessionId, p.id, response);
         store.removePermission(p.id);
       });
 
   /// Overall mascot mood derived from the active chat.
   MascotState moodFor(String? sessionId) {
-    if (!server.isRunning) return server.status == ServerStatus.error ? MascotState.error : MascotState.idle;
+    if (!server.isRunning)
+      return server.status == ServerStatus.error
+          ? MascotState.error
+          : MascotState.idle;
     if (sessionId == null) return MascotState.idle;
     if (store.realErrorFor(sessionId) != null) return MascotState.error;
     if (!store.isBusy(sessionId)) return MascotState.idle;
     final list = store.messages(sessionId);
     final last = list.isEmpty ? null : list.last;
-    if (last != null && last.parts.isNotEmpty && last.parts.last is OcTextPart) return MascotState.typing;
+    if (last != null && last.parts.isNotEmpty && last.parts.last is OcTextPart)
+      return MascotState.typing;
     return MascotState.thinking;
   }
 
-  static final _devPattern = RegExp(r'\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve)\b|vite|next dev|http\.server');
-  static final _buildPattern = RegExp(r'\bbuild\b|gradle|assemble|apk|tsc\b|cargo\s+build');
+  static final _devPattern = RegExp(
+    r'\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve)\b|vite|next dev|http\.server',
+  );
+  static final _buildPattern = RegExp(
+    r'\bbuild\b|gradle|assemble|apk|tsc\b|cargo\s+build',
+  );
 
   final Set<String> _mirrored = {};
 
@@ -435,8 +536,8 @@ class AgentController extends ChangeNotifier {
     final channel = _devPattern.hasMatch(cmd)
         ? LogHub.instance.dev
         : _buildPattern.hasMatch(cmd)
-            ? LogHub.instance.build
-            : null;
+        ? LogHub.instance.build
+        : null;
     if (channel == null) return;
     channel.add('\$ $cmd');
     channel.add(part.output ?? '');

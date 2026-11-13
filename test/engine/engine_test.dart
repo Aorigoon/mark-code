@@ -490,6 +490,25 @@ void main() {
       },
     );
 
+    test('SSE connect par server.connected aata hai', () async {
+      // Client is par sessions + busy messages dobara parhta hai
+      // (reconnect ke beech khoye hue events ki kami poori hoti hai).
+      final server = await startServer();
+      try {
+        final base = 'http://127.0.0.1:${server.port}';
+        final client = HttpClient();
+        final sse = await openSse(client, base);
+        await Future.delayed(const Duration(milliseconds: 300));
+        await server.stop();
+        await sse.done.timeout(const Duration(seconds: 5));
+        expect(sse.events.any((e) => e['type'] == 'server.connected'), isTrue);
+        await sse.close();
+        client.close();
+      } finally {
+        await server.stop();
+      }
+    });
+
     test(
       'prompt_async model Map par crash nahi karta, idle zaroor aata hai',
       () async {
@@ -807,10 +826,16 @@ void main() {
             (id == 'groq' || id == 'openrouter') ? 'k' : null,
         contextFactory: (_) => throw UnimplementedError(),
         modelsDevCatalog: catalog,
-        // Live fetcher sirf OpenRouter ke liye ek nayi id deta hai.
+        // Live fetcher OpenRouter ke liye catalog wala model (zinda hai) +
+        // ek nayi id deta hai.
         modelFetcher: (info, {apiKey}) async {
           if (info.id != 'openrouter') return <String, Object?>{};
           return {
+            'openai/gpt-4o': {
+              'id': 'openai/gpt-4o',
+              'name': 'GPT-4o',
+              'limit': {'context': 128000, 'output': 16384},
+            },
             'live-only-model': {
               'id': 'live-only-model',
               'name': 'Live Only',
@@ -853,6 +878,54 @@ void main() {
             providerFrom('openrouter')['models'] as Map<String, dynamic>;
         expect(orModels.keys, contains('openai/gpt-4o'));
         expect(orModels.keys, contains('live-only-model'));
+        client.close();
+      } finally {
+        await server.stop();
+      }
+    });
+
+    test('live me na ho to catalog model prune ho jata hai', () async {
+      // Groq ka catalog model live list me nahi hai (mar chuka hai) —
+      // gate use hata de. OpenRouter ka live khaali hai, is liye us ka
+      // catalog model rehta hai (transient khaali jawab prune na kare).
+      final catalog = ModelsDevCatalog(fetcher: (_) async => sample);
+      await catalog.loadForTest();
+      final server = MarkEngineServer(
+        config: const EngineConfig(workspaceDir: '/tmp'),
+        keyProvider: (id) async =>
+            (id == 'groq' || id == 'openrouter') ? 'k' : null,
+        contextFactory: (_) => throw UnimplementedError(),
+        modelsDevCatalog: catalog,
+        modelFetcher: (info, {apiKey}) async {
+          if (info.id == 'groq') {
+            return {
+              'other-model': {'id': 'other-model', 'name': 'Other'},
+            };
+          }
+          return <String, Object?>{};
+        },
+      );
+      await server.start(port: 0);
+      try {
+        final client = HttpClient();
+        final req = await client.getUrl(
+          Uri.parse('http://127.0.0.1:${server.port}/provider'),
+        );
+        final res = await req.close();
+        expect(res.statusCode, 200);
+        final body =
+            jsonDecode(await res.transform(utf8.decoder).join())
+                as Map<String, dynamic>;
+        final all = body['all'] as List;
+        Map<String, dynamic> providerFrom(String id) =>
+            all.firstWhere((p) => p['id'] == id) as Map<String, dynamic>;
+        final groqModels =
+            providerFrom('groq')['models'] as Map<String, dynamic>;
+        expect(groqModels.keys, isNot(contains('llama-3.3-70b-versatile')));
+        expect(groqModels.keys, contains('other-model'));
+        final orModels =
+            providerFrom('openrouter')['models'] as Map<String, dynamic>;
+        expect(orModels.keys, contains('openai/gpt-4o'));
         client.close();
       } finally {
         await server.stop();

@@ -127,6 +127,19 @@ CLI + MCP, beta) ke components Flutter me nahi chalte. Is liye:
   koi bhi UI unconnected models na dikha sake; `/provider` ka jawab
   bhi chhota hua. Version 1.43.1+139 (har release par bump — v4/v5 ka
   ek hi version hone se farq pata nahi chalta tha). 43 engine tests.
+- [x] Phase 1.7 — Live events ka fallback (2026-11-13): bheja hua message
+  SSE event kho jane par gayab rehta tha (dobara kholne par hi dikhta
+  tha); Working bhi atka rehta tha kyun ke `session.idle` kho jata tha
+  aur watchdog khatam shuda run ko dobara shuru kar deta tha. Fix:
+  (1) prompt_async ka 201 jawab banaya hua user message deta hai, send()
+  use foran store me lagata hai (SSE par bharosa khatam); (2) abort()
+  Working foran band karta hai (local idle) aur watchdog ko user-stop
+  batata hai — user ke stop ke baad watchdog note nahi bhejta;
+  (3) SSE connect par server `server.connected` bhejta hai, client
+  sessions + busy chats ke messages dobara parhta hai; (4) live /models
+  me na ho to catalog model prune ho jata hai (mare hue free models
+  picker me nahi dikhte); (5) model-404 error par hint (doosra model
+  chuno). Version 1.43.2+140. 45 engine tests.
 - [ ] Phase 2 — Wiring: engine selector se app me Mark Engine on/off;
   proot command runner (mobile shell tools); native adapters: Anthropic,
   Gemini, Bedrock (SigV4), Azure, Vertex, Cloudflare x2, AISDK x7,

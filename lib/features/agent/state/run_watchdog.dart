@@ -109,7 +109,8 @@ class RunWatchdog extends ChangeNotifier {
     r'curl|wget|gradlew?|flutter|cargo|docker|make|sleep|rsync|scp|tar|unzip|zip)\b',
   );
 
-  static Duration limitFor(String command) => _longRunning.hasMatch(command) ? longStuckAfter : stuckAfter;
+  static Duration limitFor(String command) =>
+      _longRunning.hasMatch(command) ? longStuckAfter : stuckAfter;
 
   /// Automatic recoveries per user message.
   static const maxRecoveries = 2;
@@ -123,6 +124,18 @@ class RunWatchdog extends ChangeNotifier {
   final Map<String, String> _recoveryTurn = {};
   final Set<String> _handled = {};
   final Set<String> _probing = {};
+
+  /// Sessions jin ka run user ne khud roka hai — in par watchdog ka note
+  /// nahi jayega (warna user ke stop ke baad bhi Working wapas aa jata
+  /// hai). Naya user message bhejte hi saaf ho jata hai.
+  final Set<String> _userStopped = {};
+
+  void noteUserStop(String sessionId) => _userStopped.add(sessionId);
+
+  void clearUserStop(String sessionId) => _userStopped.remove(sessionId);
+
+  /// True ho to user ne roka tha (aur flag kha jata hai).
+  bool consumeUserStop(String sessionId) => _userStopped.remove(sessionId);
 
   StallInfo? infoFor(String sessionId) => _info[sessionId];
 
@@ -171,7 +184,8 @@ class RunWatchdog extends ChangeNotifier {
   Future<void> _loadLimits() async {
     try {
       final f = File(await WorkspaceService.hostPath(limitsFile));
-      Duration? sec(Object? v) => v is num && v > 0 ? Duration(seconds: v.round()) : null;
+      Duration? sec(Object? v) =>
+          v is num && v > 0 ? Duration(seconds: v.round()) : null;
       if (!await f.exists()) {
         stuckAfter = defaultStuckAfter;
         modelStuckAfter = defaultModelStuckAfter;
@@ -202,8 +216,10 @@ class RunWatchdog extends ChangeNotifier {
     }
 
     for (final sid in busy) {
-      if (store.permissionsFor(sid).isNotEmpty) continue; // waiting on the user, not stuck
-      if (store.status(sid).state == SessionRunState.retry) continue; // provider retry shows its own notice
+      if (store.permissionsFor(sid).isNotEmpty)
+        continue; // waiting on the user, not stuck
+      if (store.status(sid).state == SessionRunState.retry)
+        continue; // provider retry shows its own notice
       final last = store.lastActivity(sid);
       if (last == null) continue;
       var since = last;
@@ -212,13 +228,27 @@ class RunWatchdog extends ChangeNotifier {
       final quiet = now.difference(since);
       final tool = store.runningTool(sid);
       // Interactive tools wait for the user on purpose.
-      if (tool != null && const {'ask_user', 'request_secret', 'verify_prompt', 'connect_provider', 'question'}.contains(tool.tool)) {
+      if (tool != null &&
+          const {
+            'ask_user',
+            'request_secret',
+            'verify_prompt',
+            'connect_provider',
+            'question',
+          }.contains(tool.tool)) {
         continue;
       }
       // The browser waiting for the user (handoff) is not stuck either.
-      if (tool != null && tool.tool.endsWith('browser') && tool.input['action'] == 'handoff') continue;
-      final toolRunning = tool?.start == null ? null : now.difference(tool!.start!);
-      final limit = tool == null ? modelStuckAfter : limitFor(asString(tool.input['command']));
+      if (tool != null &&
+          tool.tool.endsWith('browser') &&
+          tool.input['action'] == 'handoff')
+        continue;
+      final toolRunning = tool?.start == null
+          ? null
+          : now.difference(tool!.start!);
+      final limit = tool == null
+          ? modelStuckAfter
+          : limitFor(asString(tool.input['command']));
       final level = quiet >= limit
           ? StallLevel.stuck
           : quiet >= slowAfter
@@ -242,7 +272,8 @@ class RunWatchdog extends ChangeNotifier {
         limit: limit,
       );
       changed = true;
-      if (level == StallLevel.slow && prev?.processes == null) unawaited(_probe(sid));
+      if (level == StallLevel.slow && prev?.processes == null)
+        unawaited(_probe(sid));
       if (level == StallLevel.stuck) unawaited(_recover(sid));
     }
     if (changed) notifyListeners();
@@ -284,7 +315,8 @@ class RunWatchdog extends ChangeNotifier {
   Future<void> _recover(String sid) async {
     final info = _info[sid];
     if (info == null || !autoRecover) return;
-    final key = '$sid:${info.tool?.callId ?? 'model:${_agent.store.lastActivity(sid)?.millisecondsSinceEpoch}'}';
+    final key =
+        '$sid:${info.tool?.callId ?? 'model:${_agent.store.lastActivity(sid)?.millisecondsSinceEpoch}'}';
     if (!_handled.add(key)) return;
 
     // Count recoveries per user message so one turn can never loop.
@@ -297,7 +329,7 @@ class RunWatchdog extends ChangeNotifier {
 
     if (info.processes == null) await _probe(sid);
     final snapshot = _info[sid] ?? info;
-    await _agent.abort(sid);
+    await _agent.abort(sid, byWatchdog: true);
     _info[sid] = StallInfo(
       sessionId: sid,
       level: StallLevel.stuck,
@@ -310,7 +342,8 @@ class RunWatchdog extends ChangeNotifier {
     );
     notifyListeners();
 
-    if (used >= maxRecoveries) return; // the banner tells the user; no more retries
+    if (used >= maxRecoveries)
+      return; // the banner tells the user; no more retries
     _recoveries[sid] = used + 1;
     // Wait until the abort has really settled (a prompt sent while the run
     // is still winding down is dropped and the chat just sits there), then
@@ -318,6 +351,10 @@ class RunWatchdog extends ChangeNotifier {
     await Future.delayed(const Duration(seconds: 2));
     for (var i = 0; i < 10 && _agent.store.isBusy(sid); i++) {
       await Future.delayed(const Duration(seconds: 1));
+    }
+    // Beech me user ne rok diya ho to note na bhejo — user ka stop aakhri hai.
+    if (consumeUserStop(sid)) {
+      return;
     }
     final note = watchdogNote(snapshot);
     if (!await _agent.send(sid, note)) {
@@ -329,7 +366,8 @@ class RunWatchdog extends ChangeNotifier {
   String? _lastUserMessageId(String sid) {
     final list = _agent.store.messages(sid);
     for (var i = list.length - 1; i >= 0; i--) {
-      if (list[i].info.isUser && !list[i].plainText.startsWith(watchdogTag)) return list[i].info.id;
+      if (list[i].info.isUser && !list[i].plainText.startsWith(watchdogTag))
+        return list[i].info.id;
     }
     return null;
   }
@@ -344,11 +382,14 @@ class RunWatchdog extends ChangeNotifier {
     final b = StringBuffer(watchdogTag);
     if (i.isCommand) {
       b.write(' I stopped your command because it printed nothing for $secs s');
-      if (i.toolRunning != null) b.write(' (running ${i.toolRunning!.inSeconds} s in total)');
+      if (i.toolRunning != null)
+        b.write(' (running ${i.toolRunning!.inSeconds} s in total)');
       b.writeln('.');
       b.writeln('Command: ${i.what}');
     } else {
-      b.writeln(' You sent nothing (no thinking, no text, no tool call) for $secs s, so I stopped the run.');
+      b.writeln(
+        ' You sent nothing (no thinking, no text, no tool call) for $secs s, so I stopped the run.',
+      );
     }
     if (i.processes != null) {
       b.writeln(
