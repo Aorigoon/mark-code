@@ -165,6 +165,27 @@ CLI + MCP, beta) ke components Flutter me nahi chalte. Is liye:
   chalte hue cancel ho sakta hai (runCancellable, 500ms poll) —
   stop dabane ke baad 120s ka command background me nahi chalta.
   Version 1.43.4+142. 54 engine tests.
+- [x] Phase 1.10 — OpenCode loop parity (2026-11-13, report
+  `~/workspace/mark-code-opencode-analysis/loop-comparison.md`, OpenCode
+  dev @ 71d63d4): (1) `finish: length` handle — kati reply par continue
+  note (max 2), maxTokens har request par model ke catalog limit se
+  bachi window me fit; (2) asli compaction wired — chhote model se
+  structured summary + 40% verbatim tail (user-boundary cut), budget
+  model ki asal window se (85%), overflow (400 too long) par compact +
+  retry (max 2); (3) stall timeout 60s -> 180s (reasoning models 1-3
+  minute chup sochte hain), retry 3 -> 5 exponential backoff (2/4/8/16/
+  30s cap), unknown errors bhi retry; watchdog modelStuckAfter 150s ->
+  240s; (4) tool descriptions OpenCode-style detailed, naye `glob` +
+  `todo` tools, edit unique-match + fuzzy retry, search regex + path,
+  read default 1000 lines, run_command workdir; (5) app-build request
+  AppBuilder se route (brief + Astryx prompt + toolchain-aware verify
+  + fix rounds), clarify-before-build rule; bonus: max-steps par
+  aakhri no-tools summary turn, bara tool output `.mark/tool-output/`
+  file me + path, model fallback (404 -> openrouter/free ek dafa),
+  environment me aaj ki date, AGENTS.md auto-inject. Baaki (Phase 2):
+  parallel tools, question tool (client UI chahiye), subagents,
+  snapshots, prompt caching, resource permissions. Version 1.43.5+143.
+  67 engine tests.
 - [ ] Phase 2 — Wiring: engine selector se app me Mark Engine on/off;
   proot command runner (mobile shell tools); native adapters: Anthropic,
   Gemini, Bedrock (SigV4), Azure, Vertex, Cloudflare x2, AISDK x7,

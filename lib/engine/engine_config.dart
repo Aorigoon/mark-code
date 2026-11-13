@@ -19,6 +19,9 @@ class EngineConfig {
   final int maxSteps;
   final int maxVerifyAttempts;
   final int contextBudgetTokens;
+
+  /// Model ki output limit (catalog se) — null ho to provider default.
+  final int? maxOutputTokens;
   final double temperature;
   final String workspaceDir;
 
@@ -32,6 +35,7 @@ class EngineConfig {
     this.maxSteps = 25,
     this.maxVerifyAttempts = 3,
     this.contextBudgetTokens = 100000,
+    this.maxOutputTokens,
     this.temperature = 0.2,
     required this.workspaceDir,
     this.designSystem = 'astryx',
@@ -44,6 +48,7 @@ class EngineConfig {
     int? maxSteps,
     int? maxVerifyAttempts,
     int? contextBudgetTokens,
+    int? maxOutputTokens,
     double? temperature,
     String? workspaceDir,
     String? designSystem,
@@ -55,6 +60,7 @@ class EngineConfig {
       maxSteps: maxSteps ?? this.maxSteps,
       maxVerifyAttempts: maxVerifyAttempts ?? this.maxVerifyAttempts,
       contextBudgetTokens: contextBudgetTokens ?? this.contextBudgetTokens,
+      maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       temperature: temperature ?? this.temperature,
       workspaceDir: workspaceDir ?? this.workspaceDir,
       designSystem: designSystem ?? this.designSystem,

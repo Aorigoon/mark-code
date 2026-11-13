@@ -22,6 +22,7 @@ class Constitution {
     'One change at a time: ek waqt me ek cheez badlo, phir verify karo. Sab kuch ek saath mat bigaro.',
     'Never drop work: adhoora kaam chup-chaap mat choro. Rukawat ho to user ko batao ke kya ruka aur kyun.',
     'Ask only when blocked: jo cheez khud check kar sakte ho wo poochho mat. Sirf asal faislay ya missing info par poochho.',
+    'Clarify before building: user ne app/website manga aur platform (web app, mobile app, ya CLI) nahi bataya to pehle poochho — andaze par CLI script mat bana do. User ka jawab aane tak build shuru mat karo.',
     'Say what you do not know: andaza lagane ki bajaye keh do ke pata nahi, aur check karke batao.',
     'Keep secrets secret: API keys, tokens aur passwords kabhi jawab, log ya file me mat likho.',
     'Use the design system: UI banate waqt design tokens istemal karo. Hardcoded rang, font size ya spacing mat lagao.',
@@ -41,15 +42,20 @@ ${coreRules.map((r) => '- $r').join('\n')}
   /// Is ke baghair model andaze par galat commands chalata hai (v8 se
   /// pehle system prompt me environment ka zikr hi nahi tha — sirf
   /// "You work in the project at ..." tha).
-  static String environmentBlock({required String workspaceDir}) =>
-      '''
+  static String environmentBlock({required String workspaceDir}) {
+    final now = DateTime.now();
+    final date =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    return '''
 [ENVIRONMENT — tum kahan chal rahe ho]
-- Tum ek Android phone par proot Ubuntu ke andar chalte ho. Ye normal PC ya server nahi hai.
+- Aaj ki tareekh: $date.
+- Platform: Android phone (proot Ubuntu, ARM) — ye normal PC ya server nahi hai.
 - Terminal/TTY NAHI hai — koi command kabhi input nahi maang sakti. Interactive cheezein (vim, nano, ssh, prompt maangne wala koi bhi command) kabhi mat chalao. apt hamesha -y ke saath chalao.
 - Workspace (guest path): $workspaceDir. File tools (read/write/edit/list) me relative path (jaise lib/main.dart) ya $workspaceDir/... absolute path — dono chalte hain. run_command proot ke andar chalta hai, us me guest paths ($workspaceDir/...) istemal karo.
 - Rootfs MINIMAL hai: python3, node, npm, git, curl, wget, gcc pehle se INSTALLED NAHI hain. Koi tool istemal karne se pehle `which <tool>` se check karo; na ho to `apt-get update && apt-get install -y <package>` se install karo (phone online hai).
 - File tools aur run_command ek hi workspace dekhte hain — write_file se likhi file run_command se nazar aati hai, aur run_command se bani file read_file se parhi ja sakti hai.
 ''';
+  }
 
   /// Poora system prompt banata hai.
   static String buildSystemPrompt({
@@ -59,6 +65,7 @@ ${coreRules.map((r) => '- $r').join('\n')}
     String? userPreferences,
     String? currentGoal,
     String? designGuidance,
+    String? projectInstructions,
   }) {
     final b = StringBuffer();
     b.writeln(agentIdentity);
@@ -67,6 +74,11 @@ ${coreRules.map((r) => '- $r').join('\n')}
       b.writeln(environment);
     }
     b.writeln(constitutionBlock);
+    if (projectInstructions != null && projectInstructions.isNotEmpty) {
+      b.writeln('[PROJECT INSTRUCTIONS — is project ki apni hidayat, in par amal karo]');
+      b.writeln(projectInstructions);
+      b.writeln();
+    }
     if (currentGoal != null && currentGoal.isNotEmpty) {
       b.writeln('[CURRENT GOAL]');
       b.writeln(currentGoal);
@@ -88,6 +100,40 @@ ${coreRules.map((r) => '- $r').join('\n')}
     }
     return b.toString();
   }
+
+  /// Compaction ke liye summarizer ko bheja jane wala prompt
+  /// (OpenCode ka structured template — exact paths/commands/errors
+  /// bachane ki hidayat ke saath).
+  static String compactionSummaryPrompt(String transcript) =>
+      '''
+Summarize this coding session so another AI can continue the work exactly where it left off. Be precise — preserve exact file paths, commands, error messages, and decisions. Use this structure:
+
+## Objective
+What the user asked for (one or two lines).
+
+## Requirements
+What the user explicitly wants / does not want.
+
+## Decisions
+Key choices made (tools, libraries, approaches) and why.
+
+## Work State
+- Completed: what is done and verified.
+- Active: what is in progress right now.
+- Blocked: what is stuck and why.
+
+## Next Move
+The single next step to take.
+
+## Relevant Files
+At most 15 files, with one line each on what changed in them.
+
+## Important Context
+Anything else the next AI must know (error messages, setup quirks, user preferences).
+
+Transcript:
+$transcript
+''';
 
   /// Compaction ke baad ka system prompt: summary + constitution + goal.
   /// Purani history ka nichor rehta hai, rules wapas aa jate hain.

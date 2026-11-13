@@ -87,6 +87,11 @@ class AppBuilder {
     String platform = 'flutter', // 'flutter' | 'react-web'
     EngineMemory? memory,
     void Function(AgentEvent event)? onEvent,
+    // Chat se call ho to session ka workspace + history + cancel milta hai.
+    String? workspaceDir,
+    List<ChatMessage>? historyPrefix,
+    bool Function()? isCancelled,
+    CompactionHandler? onCompact,
   }) async {
     final phases = PhaseController();
     final apiKey = await keyProvider(config.providerId);
@@ -102,7 +107,7 @@ class AppBuilder {
       apiKey: apiKey,
     );
     final tokens = MarkDesignTokens.forTheme('neutral');
-    final ctx = await contextFactory(config.workspaceDir);
+    final ctx = await contextFactory(workspaceDir ?? config.workspaceDir);
     var totalSteps = 0;
 
     // 1. BRIEF — chhote model se bhi chal sakta hai.
@@ -159,10 +164,14 @@ class AppBuilder {
       phases: phases,
       maxSteps: config.maxSteps,
       contextBudgetTokens: config.contextBudgetTokens,
+      maxOutputTokens: config.maxOutputTokens,
+      isCancelled: isCancelled,
+      onCompact: onCompact,
     );
     final buildResult = await loop.run(
       systemPrompt: systemPrompt,
       history: [
+        ...?historyPrefix,
         ChatMessage.user(
           'Build this app now: "$prompt"\n'
           'Design brief: ${brief.appName} — ${brief.tagline}. '
@@ -185,12 +194,7 @@ class AppBuilder {
     phases.transitionTo(EnginePhase.verify);
     onEvent?.call(AgentPhaseEvent(EnginePhase.verify));
     final verify = VerifyLoop(
-      checks: platform == 'flutter'
-          ? [
-              FlutterChecks.analyze,
-              FlutterChecks.test,
-            ]
-          : [const ShellCheck('build', 'npm run build')],
+      checks: await _checksFor(platform, ctx),
       maxAttempts: config.maxVerifyAttempts,
     );
     VerifyReport? report;
@@ -229,6 +233,45 @@ class AppBuilder {
       verifyReport: report,
       stepsUsed: totalSteps,
     );
+  }
+
+  /// Verify checks — toolchain maujood ho to asli build/analyze, warna
+  /// file-structure checks (phone par flutter/node aksar nahi hote;
+  /// build ke dauran model ne install kar liya ho to `which` use pakar
+  /// lega kyunke ye check build ke BAAD chalta hai).
+  Future<List<VerifyCheck>> _checksFor(
+    String platform,
+    ToolContext ctx,
+  ) async {
+    Future<bool> hasTool(String name) async {
+      try {
+        final res = await ctx.runner.run(
+          'which $name',
+          cwd: ctx.workspaceDir,
+          timeout: const Duration(seconds: 15),
+        );
+        return res.ok;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    if (platform == 'flutter') {
+      if (await hasTool('flutter')) {
+        return [FlutterChecks.analyze, FlutterChecks.test];
+      }
+      return const [
+        FileExistsCheck('pubspec', 'pubspec.yaml'),
+        FileExistsCheck('entry', 'lib/main.dart'),
+      ];
+    }
+    if (await hasTool('npm')) {
+      return const [ShellCheck('build', 'npm run build')];
+    }
+    return const [
+      FileExistsCheck('package.json', 'package.json'),
+      FileExistsCheck('entry', 'index.html'),
+    ];
   }
 
   /// Model ke jawab se JSON nikalo (markdown fences ke saath bhi).

@@ -95,8 +95,11 @@ class RunWatchdog extends ChangeNotifier {
   static const defaultStuckAfter = Duration(seconds: 100);
 
   /// Quiet time before a silent model (no tool running) is stopped.
+  /// 180s stall timeout se lamba hai — loop ki apni recovery pehle
+  /// chalti hai, watchdog backstop hai (reasoning models 1-3 minute
+  /// chup reh kar sochte hain, unhe jaldi maarna nahi hai).
   static Duration modelStuckAfter = defaultModelStuckAfter;
-  static const defaultModelStuckAfter = Duration(seconds: 150);
+  static const defaultModelStuckAfter = Duration(seconds: 240);
 
   /// Transfers and builds that legitimately print nothing for minutes
   /// (`git push` shows no progress without a terminal): they get

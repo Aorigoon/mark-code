@@ -1475,7 +1475,7 @@ void main() {
       expect(calls, 2);
     });
 
-    test('lagatar stall par 3 recoveries ke baad error aata hai', () async {
+    test('lagatar stall par 5 recoveries ke baad error aata hai', () async {
       var calls = 0;
       final provider = _ScriptedProvider((call) async* {
         calls = call;
@@ -1486,11 +1486,12 @@ void main() {
         model: 'm',
         tools: const [],
         toolContext: testCtx(),
+        retryDelayFor: (_, _) => Duration.zero,
       );
       final result = await loop.run(systemPrompt: 'sys', history: const []);
       expect(result.finishReason, 'error');
-      // 1 pehli koshish + 3 recoveries.
-      expect(calls, 4);
+      // 1 pehli koshish + 5 recoveries.
+      expect(calls, 6);
     });
 
     test(
@@ -1504,7 +1505,7 @@ void main() {
             throw TimeoutException('stall');
           }
           yield const ChatDelta(text: 'poora jawab');
-        }, onCall: (call, messages) => seen[call] = List.of(messages));
+        }, onCall: (call, messages, _) => seen[call] = List.of(messages));
         final loop = AgentLoop(
           provider: provider,
           model: 'm',
@@ -1568,12 +1569,348 @@ void main() {
       expect(calls404, 1);
     });
   });
+
+  group('AgentLoop length + maxTokens', () {
+    ToolContext testCtx() =>
+        ToolContext(workspaceDir: '/tmp', runner: NativeCommandRunner());
+
+    test('finish:length par loop continue karta hai (dohrae baghair)', () async {
+      final seen = <int, List<ChatMessage>>{};
+      final provider = _ScriptedProvider((call) async* {
+        if (call == 1) {
+          yield const ChatDelta(text: 'pehla hissa ');
+          yield const ChatDelta(finishReason: 'length');
+        } else {
+          yield const ChatDelta(text: 'doosra hissa');
+          yield const ChatDelta(finishReason: 'stop');
+        }
+      }, onCall: (call, messages, _) => seen[call] = List.of(messages));
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+      );
+      final events = <AgentEvent>[];
+      final result = await loop.run(
+        systemPrompt: 'sys',
+        history: const [],
+        onEvent: events.add,
+      );
+      expect(result.finishReason, 'done');
+      // Dono hisse UI events me aane chahiye.
+      final text = events
+          .whereType<AgentTextEvent>()
+          .map((e) => e.text)
+          .join();
+      expect(text, 'pehla hissa doosra hissa');
+      // Doosri call me continue note hona chahiye.
+      expect(seen[2]!.last.content, contains('output token limit'));
+    });
+
+    test('maxTokens model limit se fit hota hai', () async {
+      int? seenMax;
+      final provider = _ScriptedProvider((call) async* {
+        yield const ChatDelta(text: 'ok');
+      }, onCall: (call, messages, maxTokens) => seenMax = maxTokens);
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+        maxOutputTokens: 4096,
+      );
+      await loop.run(systemPrompt: 'sys', history: const []);
+      expect(seenMax, 4096);
+    });
+
+    test('maxTokens bachi hui window se fit hota hai', () async {
+      int? seenMax;
+      final provider = _ScriptedProvider((call) async* {
+        yield const ChatDelta(text: 'ok');
+      }, onCall: (call, messages, maxTokens) => seenMax = maxTokens);
+      // ~16k tokens ki history, 20k budget — room ~4k, fitted ~3.4k.
+      final big = 'x' * 64000;
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+        contextBudgetTokens: 20000,
+        maxOutputTokens: 4096,
+      );
+      await loop.run(
+        systemPrompt: 'sys',
+        history: [ChatMessage.user(big)],
+      );
+      expect(seenMax, lessThan(4096));
+      expect(seenMax, greaterThanOrEqualTo(1024));
+    });
+
+    test('defaultRetryDelay exponential hai, 30s cap', () {
+      expect(AgentLoop.defaultRetryDelay(0, null), const Duration(seconds: 2));
+      expect(AgentLoop.defaultRetryDelay(1, null), const Duration(seconds: 4));
+      expect(AgentLoop.defaultRetryDelay(2, null), const Duration(seconds: 8));
+      expect(
+        AgentLoop.defaultRetryDelay(3, null),
+        const Duration(seconds: 16),
+      );
+      expect(
+        AgentLoop.defaultRetryDelay(4, null),
+        const Duration(seconds: 30),
+      );
+      expect(
+        AgentLoop.defaultRetryDelay(9, null),
+        const Duration(seconds: 30),
+      );
+      expect(
+        AgentLoop.defaultRetryDelay(0, const Duration(seconds: 60)),
+        const Duration(seconds: 30),
+      );
+    });
+  });
+
+  group('AgentLoop compaction', () {
+    ToolContext testCtx() =>
+        ToolContext(workspaceDir: '/tmp', runner: NativeCommandRunner());
+
+    test('budget bharne par summary + verbatim tail rehta hai', () async {
+      final seen = <int, List<ChatMessage>>{};
+      final provider = _ScriptedProvider((call) async* {
+        yield const ChatDelta(text: 'ok');
+      }, onCall: (call, messages, _) => seen[call] = List.of(messages));
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+        contextBudgetTokens: 1000,
+        onCompact: (_) async => 'NICHOR-SUMMARY',
+      );
+      final result = await loop.run(
+        systemPrompt: 'sys',
+        history: [
+          ChatMessage.user('pehla sawal ${'a' * 3000}'),
+          ChatMessage.assistant('pehla jawab ${'b' * 3000}'),
+          const ChatMessage.user('doosra sawal'),
+        ],
+      );
+      expect(result.finishReason, 'done');
+      final first = seen[1]!;
+      // Summary user message ke tor par aani chahiye.
+      expect(
+        first.where((m) => (m.content ?? '').contains('NICHOR-SUMMARY')),
+        hasLength(1),
+      );
+      // Aakhri user message verbatim bacha hona chahiye.
+      expect(first.where((m) => m.content == 'doosra sawal'), hasLength(1));
+      // Purana lamba hissa kat gaya hona chahiye.
+      expect(
+        first.where((m) => (m.content ?? '').contains('pehla sawal')),
+        isEmpty,
+      );
+    });
+
+    test('context overflow par compact + retry hota hai', () async {
+      var calls = 0;
+      final seen = <int, List<ChatMessage>>{};
+      final provider = _ScriptedProvider((call) async* {
+        calls = call;
+        if (call == 1) {
+          throw const ProviderException(
+            'maximum context length exceeded',
+            400,
+          );
+        }
+        yield const ChatDelta(text: 'wapas aa gaya');
+      }, onCall: (call, messages, _) => seen[call] = List.of(messages));
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+        onCompact: (_) async => 'NICHOR-SUMMARY',
+      );
+      final result = await loop.run(
+        systemPrompt: 'sys',
+        history: [ChatMessage.user('lambi baat ${'x' * 1000}')],
+      );
+      expect(result.finishReason, 'done');
+      expect(calls, 2);
+      expect(
+        seen[2]!.where((m) => (m.content ?? '').contains('NICHOR-SUMMARY')),
+        hasLength(1),
+      );
+    });
+  });
+
+  group('AgentLoop max steps summary', () {
+    ToolContext testCtx() =>
+        ToolContext(workspaceDir: '/tmp', runner: NativeCommandRunner());
+
+    test('max steps par aakhri no-tools turn summary deta hai', () async {
+      final provider = _ScriptedProvider((call) async* {
+        if (call == 1) {
+          yield const ChatDelta(
+            toolCall: ToolCall(
+              id: 'c1',
+              name: 'echo_tool',
+              argumentsJson: '{}',
+            ),
+          );
+        } else {
+          yield const ChatDelta(text: 'SUMMARY TEXT');
+        }
+      });
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: [_EchoTool()],
+        toolContext: testCtx(),
+        maxSteps: 1,
+      );
+      final events = <AgentEvent>[];
+      final result = await loop.run(
+        systemPrompt: 'sys',
+        history: const [],
+        onEvent: events.add,
+      );
+      expect(result.finishReason, 'max_steps');
+      expect(result.text, 'SUMMARY TEXT');
+      expect(
+        events.whereType<AgentTextEvent>().map((e) => e.text).join(),
+        contains('SUMMARY TEXT'),
+      );
+    });
+  });
+
+  group('AgentLoop tool output file', () {
+    test('bara tool output file me save hota hai, path model ko milta hai', () async {
+      final dir = await Directory.systemTemp.createTemp('mark-out-');
+      try {
+        final seen = <int, List<ChatMessage>>{};
+        final provider = _ScriptedProvider((call) async* {
+          if (call == 1) {
+            yield const ChatDelta(
+              toolCall: ToolCall(
+                id: 'c1',
+                name: 'big_tool',
+                argumentsJson: '{}',
+              ),
+            );
+          } else {
+            yield const ChatDelta(text: 'done');
+          }
+        }, onCall: (call, messages, _) => seen[call] = List.of(messages));
+        final loop = AgentLoop(
+          provider: provider,
+          model: 'm',
+          tools: [_BigOutputTool()],
+          toolContext: ToolContext(
+            workspaceDir: dir.path,
+            runner: NativeCommandRunner(),
+          ),
+        );
+        final result = await loop.run(systemPrompt: 'sys', history: const []);
+        expect(result.finishReason, 'done');
+        final toolMsgs = seen[2]!.where((m) => m.role == 'tool').toList();
+        expect(toolMsgs, hasLength(1));
+        expect(toolMsgs.first.content, contains('.mark/tool-output'));
+        final outDir = Directory('${dir.path}/.mark/tool-output');
+        expect(await outDir.exists(), isTrue);
+        expect(await outDir.list().toList(), hasLength(1));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
+  group('Naye tools (glob/todo/edit/search)', () {
+    late Directory dir;
+    late ToolContext ctx;
+
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('mark-tools-');
+      ctx = ToolContext(workspaceDir: dir.path, runner: NativeCommandRunner());
+    });
+
+    tearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+
+    test('glob pattern se files dhoondhta hai', () async {
+      await Directory('${dir.path}/a').create();
+      await File('${dir.path}/a/b.dart').writeAsString('b');
+      await File('${dir.path}/a/c.txt').writeAsString('c');
+      await File('${dir.path}/d.dart').writeAsString('d');
+      final res = await GlobTool().execute(const {
+        'pattern': '**/*.dart',
+      }, ctx);
+      expect(res.ok, isTrue);
+      expect(res.output, contains('a/b.dart'));
+      expect(res.output, contains('d.dart'));
+      expect(res.output, isNot(contains('c.txt')));
+      final res2 = await GlobTool().execute(const {
+        'pattern': 'a/*.dart',
+      }, ctx);
+      expect(res2.output, contains('a/b.dart'));
+      expect(res2.output, isNot(contains('d.dart')));
+    });
+
+    test('todo poori list replace karta hai', () async {
+      final tool = TodoTool();
+      final r1 = await tool.execute({
+        'items': ['[ ] pehla', '[ ] doosra'],
+      }, ctx);
+      expect(r1.output, contains('pehla'));
+      final r2 = await tool.execute({
+        'items': ['[x] pehla'],
+      }, ctx);
+      expect(r2.output, contains('[x] pehla'));
+      expect(r2.output, isNot(contains('doosra')));
+    });
+
+    test('edit multiple match par fail karta hai', () async {
+      await File('${dir.path}/f.txt').writeAsString('same\nsame\n');
+      final res = await EditFileTool().execute(const {
+        'path': 'f.txt',
+        'old_text': 'same',
+        'new_text': 'alag',
+      }, ctx);
+      expect(res.ok, isFalse);
+      expect(res.asMessage, contains('unique nahi'));
+      expect(await File('${dir.path}/f.txt').readAsString(), 'same\nsame\n');
+    });
+
+    test('edit fuzzy match karta hai (whitespace farq)', () async {
+      await File('${dir.path}/f.txt').writeAsString('hello   \nworld\n');
+      final res = await EditFileTool().execute(const {
+        'path': 'f.txt',
+        'old_text': 'hello\nworld',
+        'new_text': 'salam\nduniya',
+      }, ctx);
+      expect(res.ok, isTrue);
+      expect(await File('${dir.path}/f.txt').readAsString(), 'salam\nduniya\n');
+    });
+
+    test('search regex se dhoondhta hai', () async {
+      await File('${dir.path}/f.txt').writeAsString('foo123\nbar\nfoo999\n');
+      final res = await SearchTextTool().execute(const {
+        'query': r'foo\d+',
+        'regex': true,
+      }, ctx);
+      expect(res.output, contains('foo123'));
+      expect(res.output, contains('foo999'));
+      expect(res.output, isNot(contains('bar')));
+    });
+  });
 }
 
 /// Script wala fake provider — har call par tay shuda deltas deta hai.
 class _ScriptedProvider extends ChatProvider {
   final Stream<ChatDelta> Function(int call) _script;
-  final void Function(int call, List<ChatMessage> messages)? onCall;
+  final void Function(int call, List<ChatMessage> messages, int? maxTokens)?
+  onCall;
   var _calls = 0;
   _ScriptedProvider(this._script, {this.onCall});
 
@@ -1591,7 +1928,7 @@ class _ScriptedProvider extends ChatProvider {
     int? maxTokens,
   }) {
     _calls++;
-    onCall?.call(_calls, messages);
+    onCall?.call(_calls, messages, maxTokens);
     return _script(_calls);
   }
 }
@@ -1613,4 +1950,38 @@ class _SlowTool extends Tool {
     await Future.delayed(const Duration(seconds: 5));
     return const ToolResult.ok('der se aaya');
   }
+}
+
+/// Foran jawab dene wala fake tool — max-steps test ke liye.
+class _EchoTool extends Tool {
+  @override
+  ToolDefinition get definition => ToolDefinition(
+    name: 'echo_tool',
+    description: 'Echo.',
+    parameters: <String, Object?>{
+      'type': 'object',
+      'properties': <String, Object?>{},
+    },
+  );
+
+  @override
+  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async =>
+      const ToolResult.ok('echo ok');
+}
+
+/// 9000 chars ka output dene wala fake tool — output-file test ke liye.
+class _BigOutputTool extends Tool {
+  @override
+  ToolDefinition get definition => ToolDefinition(
+    name: 'big_tool',
+    description: 'Big output.',
+    parameters: <String, Object?>{
+      'type': 'object',
+      'properties': <String, Object?>{},
+    },
+  );
+
+  @override
+  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async =>
+      ToolResult.ok('x' * 9000);
 }

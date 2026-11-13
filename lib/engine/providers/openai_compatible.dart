@@ -59,7 +59,11 @@ class OpenAICompatibleProvider implements ChatProvider {
     required this.apiKey,
     this.extraHeaders = const {},
     this.firstByteTimeout = const Duration(seconds: 120),
-    this.stallTimeout = const Duration(seconds: 60),
+    // Free reasoning models 1-3 minute chup reh kar sochte hain — 60s
+    // unhe maar deta tha (kill -> rollback -> restart ka cycle).
+    // OpenCode 15 minute wait karta hai; 180s hamara beech ka rasta
+    // hai — user kabhi bhi stop kar sakta hai.
+    this.stallTimeout = const Duration(seconds: 180),
     this.connectTimeout = const Duration(seconds: 30),
   });
 

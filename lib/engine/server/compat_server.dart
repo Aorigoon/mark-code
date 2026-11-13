@@ -14,7 +14,9 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import '../app_builder/app_builder.dart';
 import '../engine_config.dart';
 import '../loop/agent_loop.dart';
 import '../loop/strict_rules.dart';
@@ -821,8 +823,93 @@ class MarkEngineServer {
   /// pohanchta hai; pehle throw khaamoshi se run maar deta tha.
   ///
   /// Atakne ke khilaf teen hifazatein hain: provider stream ka stall
-  /// timeout (60s beech me chup), abort ka asli cancel (stream band +
-  /// loop rukta hai), aur [runTimeout] ka backstop (15 min).
+  /// timeout (180s beech me chup — reasoning models 1-3 minute sochte
+  /// hain), abort ka asli cancel (stream band + loop rukta hai), aur
+  /// [runTimeout] ka backstop (15 min).
+  ///
+  /// Model ki limits (models.dev catalog se). Catalog load na hua ho
+  /// ya model na mile to (0, 0) — phir defaults chalte hain.
+  ({int context, int output}) _modelLimits(String providerId, String modelId) {
+    modelsDevCatalog.ensureLoaded();
+    final models = modelsDevCatalog.current[providerId];
+    final model = models?[modelId] as Map<String, Object?>?;
+    final limit = model?['limit'] as Map<String, Object?>?;
+    return (
+      context: (limit?['context'] as num?)?.toInt() ?? 0,
+      output: (limit?['output'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// Project ki AGENTS.md (ho to) — model ki hidayat ke liye.
+  Future<String?> _readProjectInstructions(String hostDir) async {
+    try {
+      final file = File('$hostDir/AGENTS.md');
+      if (!await file.exists()) return null;
+      final text = await file.readAsString();
+      if (text.trim().isEmpty) return null;
+      return text.length > 8000 ? text.substring(0, 8000) : text;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Kya user app/website banana chahta hai? (AppBuilder routing)
+  static bool _isAppBuildRequest(String text) {
+    final t = text.toLowerCase();
+    final wantsBuild =
+        t.contains('bana') ||
+        t.contains('build') ||
+        t.contains('create') ||
+        t.contains('develop');
+    if (!wantsBuild) return false;
+    return t.contains('app') ||
+        t.contains('website') ||
+        t.contains('web app') ||
+        t.contains('web page') ||
+        t.contains('tracker') ||
+        t.contains('game') ||
+        t.contains('dashboard') ||
+        t.contains('landing') ||
+        t.contains('portfolio') ||
+        t.contains('shop') ||
+        t.contains('store') ||
+        t.contains('calculator') ||
+        t.contains('todo') ||
+        t.contains('chat') ||
+        t.contains('quiz') ||
+        t.contains('timer') ||
+        t.contains('converter') ||
+        t.contains('editor') ||
+        t.contains('player') ||
+        t.contains('manager') ||
+        t.contains('clone') ||
+        t.contains('site') ||
+        t.contains('tool') ||
+        t.contains('platform') ||
+        t.contains('system') ||
+        t.contains('page');
+  }
+
+  /// App kis platform par bane — default react-web (phone par viewable).
+  static String _detectPlatform(String text) {
+    final t = text.toLowerCase();
+    if (t.contains('flutter') ||
+        t.contains('android app') ||
+        t.contains('mobile app') ||
+        t.contains('ios app')) {
+      return 'flutter';
+    }
+    return 'react-web';
+  }
+
+  /// Kya error model ke marne ki wajah se hai (404/unavailable)?
+  static bool _isModelUnavailable(String? error) {
+    if (error == null) return false;
+    final m = error.toLowerCase();
+    return m.contains('no longer available') ||
+        (m.contains('404') && (m.contains('model') || m.contains('not found')));
+  }
+
   Future<void> _runPrompt(
     EngineSession session,
     ({String providerId, String modelId}) selection,
@@ -924,37 +1011,25 @@ class MarkEngineServer {
           'Workspace tayyar nahi hua — ${_timeoutLabel()} se zyada lag gaya.',
         ),
       );
-      final loop = AgentLoop(
-        provider: provider,
-        model: selection.modelId,
-        tools: defaultTools(),
-        toolContext: ctx,
-        maxSteps: config.maxSteps,
-        contextBudgetTokens: config.contextBudgetTokens,
-        isCancelled: () => handle.cancelled,
-      );
       final buf = StringBuffer();
       String? loopError;
       // Tool result event me call id nahi hoti, is liye naam se map karo.
       final toolParts = <String, Map<String, Object?>>{};
-      final result = await loop
-          .run(
-            systemPrompt: Constitution.buildSystemPrompt(
-              agentIdentity:
-                  'You are Mark, a helpful AI coding agent inside '
-                  'the Mark Code app. You work in the project at '
-                  '${session.directory}.',
-              environment: Constitution.environmentBlock(
-                workspaceDir: session.directory,
-              ),
-              projectMemory: memory?.buildBlock(),
-            ),
-            // Chal raha assistant message history me nahi jata.
-            history: session.messages
-                .where((m) => m != assistantMsg)
-                .map((m) => m.toChatMessage())
-                .toList(),
-            onEvent: (event) {
+      // Chal raha assistant message history me nahi jata.
+      final history = session.messages
+          .where((m) => m != assistantMsg)
+          .map((m) => m.toChatMessage())
+          .toList();
+      // User ka prompt — aakhri user message.
+      var userText = '';
+      for (var i = session.messages.length - 1; i >= 0; i--) {
+        if (session.messages[i].role == 'user') {
+          userText = session.messages[i].content;
+          break;
+        }
+      }
+
+      void handleEvent(AgentEvent event) {
               if (stopped || handle.cancelled) return;
               if (event is AgentTextRollbackEvent) {
                 // Stall recovery: is step ka aadha text/reasoning UI se
@@ -1026,28 +1101,170 @@ class MarkEngineServer {
               } else if (event is AgentErrorEvent) {
                 loopError = event.message;
               }
-            },
-          )
-          .timeout(
-            runTimeout,
-            onTimeout: () {
-              // Backstop — orphan loop ke events `stopped` ki wajah se ignore
-              // hote hain, aur woh agle step par cancelled dekh kar rukta hai.
-              loopError =
-                  'Run ka waqt khatam ho gaya — ${_timeoutLabel()} se zyada '
-                  'chal raha tha, is liye rok diya gaya.';
-              stopped = true;
-              handle.cancelled = true;
-              return AgentResult(
-                text: buf.toString(),
-                stepsUsed: 0,
-                toolCallsMade: 0,
-                finishReason: 'error',
-                estimatedInputTokens: 0,
-                estimatedOutputTokens: 0,
-              );
-            },
+      }
+
+      // Backstop — orphan loop ke events `stopped` ki wajah se ignore
+      // hote hain, aur woh agle step par cancelled dekh kar rukta hai.
+      AgentResult timeoutResult() {
+        loopError =
+            'Run ka waqt khatam ho gaya — ${_timeoutLabel()} se zyada '
+            'chal raha tha, is liye rok diya gaya.';
+        stopped = true;
+        handle.cancelled = true;
+        return AgentResult(
+          text: buf.toString(),
+          stepsUsed: 0,
+          toolCallsMade: 0,
+          finishReason: 'error',
+          estimatedInputTokens: 0,
+          estimatedOutputTokens: 0,
+        );
+      }
+
+      // Model limits (catalog se) — context budget + output limit fit karo.
+      final limits = _modelLimits(selection.providerId, selection.modelId);
+      final fittedBudget = limits.context > 0
+          ? min(
+              config.contextBudgetTokens,
+              max(2000, (limits.context * 0.85).toInt()),
+            )
+          : config.contextBudgetTokens;
+      final maxOutput = limits.output > 0 ? limits.output : 4096;
+
+      // Project ki apni hidayat (AGENTS.md) — model in par amal kare.
+      final instructions = await _readProjectInstructions(ctx.workspaceDir);
+
+      // Compaction handler — chhote model se structured summary.
+      CompactionHandler makeCompactionHandler(ChatProvider p, String modelId) {
+        return (messages) async {
+          try {
+            final transcript = messages
+                .where((m) => m.role != 'system')
+                .map((m) => '[${m.role}] ${m.content ?? ''}')
+                .join('\n');
+            final capped = transcript.length > 30000
+                ? '…${transcript.substring(transcript.length - 30000)}'
+                : transcript;
+            final res = await p.chat(
+              model: config.smallModel ?? modelId,
+              messages: [
+                const ChatMessage.system(
+                  'You write precise session summaries for a coding agent.',
+                ),
+                ChatMessage.user(
+                  Constitution.compactionSummaryPrompt(capped),
+                ),
+              ],
+              temperature: 0.2,
+              maxTokens: 2000,
+            );
+            return res.text.isNotEmpty ? res.text : 'Summary khaali aaya.';
+          } catch (e) {
+            return 'Summary ban nahi saka ($e) — purani history ka nichor maujood nahi.';
+          }
+        };
+      }
+
+      Future<AgentResult> runNormalLoop(ChatProvider p, String modelId) async {
+        final loop = AgentLoop(
+          provider: p,
+          model: modelId,
+          tools: defaultTools(),
+          toolContext: ctx,
+          maxSteps: config.maxSteps,
+          contextBudgetTokens: fittedBudget,
+          isCancelled: () => handle.cancelled,
+          maxOutputTokens: maxOutput,
+          onCompact: makeCompactionHandler(p, modelId),
+        );
+        return loop.run(
+          systemPrompt: Constitution.buildSystemPrompt(
+            agentIdentity:
+                'You are Mark, a helpful AI coding agent inside '
+                'the Mark Code app. You work in the project at '
+                '${session.directory}.',
+            environment: Constitution.environmentBlock(
+              workspaceDir: session.directory,
+            ),
+            projectMemory: memory?.buildBlock(),
+            projectInstructions: instructions,
+          ),
+          history: history,
+          onEvent: handleEvent,
+        );
+      }
+
+      Future<AgentResult> runAppBuilder() async {
+        final builder = AppBuilder(
+          config: config.copyWith(
+            providerId: selection.providerId,
+            model: selection.modelId,
+            workspaceDir: session.directory,
+            contextBudgetTokens: fittedBudget,
+            maxOutputTokens: maxOutput,
+          ),
+          keyProvider: keyProvider,
+          contextFactory: contextFactory,
+        );
+        final build = await builder.runBrief(
+          userText,
+          platform: _detectPlatform(userText),
+          workspaceDir: session.directory,
+          historyPrefix: history,
+          isCancelled: () => handle.cancelled,
+          onCompact: makeCompactionHandler(provider, selection.modelId),
+          onEvent: handleEvent,
+        );
+        if (build.summary.isNotEmpty) {
+          handleEvent(AgentTextEvent('\n\n${build.summary}'));
+        }
+        return AgentResult(
+          text: buf.toString(),
+          stepsUsed: build.stepsUsed,
+          toolCallsMade: 0,
+          finishReason: build.success ? 'done' : 'error',
+          estimatedInputTokens: 0,
+          estimatedOutputTokens: 0,
+        );
+      }
+
+      final appRequest = _isAppBuildRequest(userText);
+      final runFuture = appRequest
+          ? runAppBuilder()
+          : runNormalLoop(provider, selection.modelId);
+      var result = await runFuture.timeout(
+        runTimeout,
+        onTimeout: timeoutResult,
+      );
+
+      // Model fallback: chuna hua model mar gaya ho to openrouter/free
+      // se ek dafa dobara koshish karo (key maujood ho to).
+      if (result.finishReason == 'error' &&
+          !appRequest &&
+          selection.modelId != 'openrouter/free' &&
+          _isModelUnavailable(loopError)) {
+        final fallbackKey = await keyProvider('openrouter');
+        if (fallbackKey != null && fallbackKey.isNotEmpty) {
+          handleEvent(
+            const AgentTextEvent(
+              '\n\n(Model maujood nahi — fallback model se dobara koshish kar raha hun.)\n',
+            ),
           );
+          try {
+            final fallbackProvider = ProviderRegistry.build(
+              providerId: 'openrouter',
+              apiKey: fallbackKey,
+            );
+            handle.provider = fallbackProvider;
+            result = await runNormalLoop(
+              fallbackProvider,
+              'openrouter/free',
+            ).timeout(runTimeout, onTimeout: timeoutResult);
+          } catch (_) {
+            // Fallback bhi fail — pehla error hi dikhao.
+          }
+        }
+      }
       assistantMsg.content = result.text;
       assistantMsg.reasoning = reasoningBuf.toString();
       assistantMsg.completedAt = DateTime.now();

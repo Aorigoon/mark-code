@@ -8,6 +8,8 @@
 /// Kaam tab khatam hota hai jab checks pass hon. Pehle nahi.
 library;
 
+import 'dart:io';
+
 import '../tools/tool.dart';
 
 class VerifyOutcome {
@@ -56,6 +58,26 @@ class ShellCheck implements VerifyCheck {
 
   String _tail(String text, int max) =>
       text.length <= max ? text : '…${text.substring(text.length - max)}';
+}
+
+/// File maujood hai ya nahi — toolchain na ho to yehi verify hai
+/// (phone par flutter/node aksar installed nahi hote).
+class FileExistsCheck implements VerifyCheck {
+  @override
+  final String name;
+  final String relativePath;
+
+  const FileExistsCheck(this.name, this.relativePath);
+
+  @override
+  Future<VerifyOutcome> run(ToolContext ctx) async {
+    final file = File('${ctx.workspaceDir}/$relativePath');
+    final ok = await file.exists();
+    return VerifyOutcome(
+      passed: ok,
+      summary: ok ? '$name maujood hai' : '$name NAHI mila ($relativePath)',
+    );
+  }
 }
 
 /// Flutter/Dart ke tayyar checks.
