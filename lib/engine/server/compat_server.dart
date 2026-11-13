@@ -20,16 +20,70 @@ import '../loop/agent_loop.dart';
 import '../loop/strict_rules.dart';
 import '../memory/engine_memory.dart';
 import '../providers/model_listing.dart';
+import '../providers/models_dev.dart';
 import '../providers/provider.dart';
 import '../providers/registry.dart';
 import '../tools/builtin_tools.dart';
 import '../tools/tool.dart';
 
+/// Server ki taraf se rakha hua ek message — history endpoint
+/// (`GET /session/:id/message` → `{info, parts}` entries) aur loop ki
+/// history dono isi se bante hain. Client ko id + waqt chahiye hota hai,
+/// is liye ye yahan save rehta hai (sirf role/content kaafi nahi).
+class EngineMessage {
+  final String id;
+  final String role; // user | assistant
+  String content;
+  final DateTime createdAt;
+  DateTime? completedAt;
+  final String? providerId;
+  final String? modelId;
+
+  EngineMessage({
+    required this.id,
+    required this.role,
+    required this.content,
+    this.providerId,
+    this.modelId,
+    DateTime? createdAt,
+  }) : createdAt = createdAt ?? DateTime.now();
+
+  /// OcMessage ki shakal — client `message.updated` me `info` se parhta hai.
+  Map<String, Object?> infoJson(String sessionId) => {
+        'id': id,
+        'sessionID': sessionId,
+        'role': role,
+        'time': {
+          'created': createdAt.millisecondsSinceEpoch,
+          if (completedAt != null)
+            'completed': completedAt!.millisecondsSinceEpoch,
+        },
+        if (providerId != null) 'providerID': providerId,
+        if (modelId != null) 'modelID': modelId,
+      };
+
+  /// OcMessageEntry ki shakal: `{info, parts}`.
+  Map<String, Object?> entryJson(String sessionId) => {
+        'info': infoJson(sessionId),
+        'parts': [
+          {
+            'id': 'prt_$id',
+            'sessionID': sessionId,
+            'messageID': id,
+            'type': 'text',
+            'text': content,
+          },
+        ],
+      };
+
+  ChatMessage toChatMessage() => ChatMessage(role: role, content: content);
+}
+
 class EngineSession {
   final String id;
   final String directory;
   String title;
-  final List<ChatMessage> messages = [];
+  final List<EngineMessage> messages = [];
   final DateTime createdAt = DateTime.now();
   DateTime updatedAt = DateTime.now();
 
@@ -81,9 +135,18 @@ class MarkEngineServer {
   /// (live /models + fallback). Tests fake dete hain.
   final ModelFetcher? modelFetcher;
 
+  /// Models.dev catalog (OpenCode ka asal source) — 239 providers ke
+  /// models ek hi fetch se. Tests apna catalog de sakte hain.
+  final ModelsDevCatalog modelsDevCatalog;
+
   HttpServer? _server;
   final Map<String, EngineSession> _sessions = {};
   final List<StreamController<String>> _sseClients = [];
+
+  /// Chal rahe SSE handlers — stop() in ke khatam hone ka intezar karta
+  /// hai taake response aaram se band ho (force-close se client ko aadha
+  /// chunk milta hai aur "Connection closed while receiving data" aata hai).
+  final Set<Completer<void>> _sseHandlers = {};
 
   /// keySaver null ho to PUT /auth ki keys yahan rehti hain.
   final Map<String, String> _memoryKeys = {};
@@ -92,6 +155,13 @@ class MarkEngineServer {
   /// GET /provider har dafa network par na jaye.
   final Map<String, _CachedModels> _modelCache = {};
   final Map<String, Future<Map<String, Object?>>> _modelFetches = {};
+
+  /// Catalog pehli dafa load hua ya nahi — load hote hi _modelCache
+  /// clear hoti hai (warna khaali-catalog wali entries 30 min rehti).
+  bool _catalogWasLoaded = false;
+
+  /// Jin sessions me abhi run chal raha hai (GET /session/status ke liye).
+  final Set<String> _busySessions = {};
   int _seq = 0;
 
   bool get isRunning => _server != null;
@@ -104,7 +174,8 @@ class MarkEngineServer {
     this.keySaver,
     this.memory,
     this.modelFetcher,
-  });
+    ModelsDevCatalog? modelsDevCatalog,
+  }) : modelsDevCatalog = modelsDevCatalog ?? ModelsDevCatalog();
 
   Future<void> start({
     String host = defaultHost,
@@ -116,10 +187,16 @@ class MarkEngineServer {
   }
 
   Future<void> stop() async {
-    for (final c in _sseClients) {
+    // Copy par iterate karo — close() SSE handler ka finally chalata hai
+    // jo isi list se remove karta hai (concurrent modification).
+    for (final c in List.of(_sseClients)) {
       await c.close();
     }
     _sseClients.clear();
+    // Handlers ko response band karne do, phir server band karo.
+    await Future.wait(
+      [for (final d in List.of(_sseHandlers)) d.future],
+    );
     await _server?.close(force: true);
     _server = null;
   }
@@ -127,8 +204,12 @@ class MarkEngineServer {
   String _nextId(String prefix) => '${prefix}_${++_seq}_'
       '${DateTime.now().millisecondsSinceEpoch}';
 
-  void _emit(String type, Map<String, Object?> data) {
-    final line = 'data: ${jsonEncode({'type': type, ...data})}\n\n';
+  /// SSE event — OpenCode ki shakal `{type, properties}` hai. Client
+  /// (OcEvent.fromJson) sirf `properties` parhta hai; flat fields bhejoge
+  /// to har event khaamoshi se drop ho jata hai aur chat me kuch nahi dikhta.
+  void _emit(String type, Map<String, Object?> properties) {
+    final line =
+        'data: ${jsonEncode({'type': type, 'properties': properties})}\n\n';
     for (final c in List.of(_sseClients)) {
       if (!c.isClosed) c.add(line);
     }
@@ -171,6 +252,18 @@ class MarkEngineServer {
       if (req.method == 'GET' && req.uri.path == '/config/providers') {
         return await _json(res, await _providerCatalogJson());
       }
+      // Client refreshCatalog me ye teeno mangta hai (catchError ke saath,
+      // lekin saaf jawab behtar hai) — Mark Engine v1 me koi agent,
+      // slash command ya MCP server nahi hai.
+      if (req.method == 'GET' && req.uri.path == '/agent') {
+        return await _json(res, []);
+      }
+      if (req.method == 'GET' && req.uri.path == '/command') {
+        return await _json(res, []);
+      }
+      if (req.method == 'GET' && req.uri.path == '/mcp') {
+        return await _json(res, {});
+      }
       if (segments.isNotEmpty && segments[0] == 'auth') {
         return await _handleAuth(req, segments);
       }
@@ -188,21 +281,43 @@ class MarkEngineServer {
   /// GET /provider aur GET /config/providers ka jawab — OpenCode wali
   /// shakal (`all`/`providers`, `default`, `connected`). `connected` me
   /// wahi provider aate hain jin ki key save hai, taake Providers screen
-  /// "Connected" dikhaye aur MarkBrain wiring kaam kare. `models` live
-  /// fetch hote hain (parallel, 10s cap) — baghair is ke model picker
-  /// khaali rehta hai.
+  /// "Connected" dikhaye aur MarkBrain wiring kaam kare. `models` pehle
+  /// models.dev catalog se aate hain (OpenCode ka asal rasta — har
+  /// provider ke saare models), phir connected providers ke liye live
+  /// `/models` se merge hote hain (catalog se nayi ids bhi aa jati hain).
   Future<Map<String, Object?>> _providerCatalogJson() async {
+    // Catalog background me load hota hai — pehli call kabhi is ka
+    // intezar nahi karti; load hote hi cache clear ho kar agli call me
+    // poori list aa jati hai.
+    modelsDevCatalog.ensureLoaded();
+    if (modelsDevCatalog.isLoaded && !_catalogWasLoaded) {
+      _catalogWasLoaded = true;
+      _modelCache.clear();
+    }
+    final catalog = modelsDevCatalog.current;
+    // 239 providers ki keys parallel parho — sequential parhna slow hai.
+    final keys = await Future.wait(
+      ProviderCatalog.all.map((p) => keyProvider(p.id)),
+    );
     final connected = <String>[];
     final entries = <({ProviderInfo info, String? key, bool isConnected})>[];
-    for (final p in ProviderCatalog.all) {
-      final key = await keyProvider(p.id);
+    for (var i = 0; i < ProviderCatalog.all.length; i++) {
+      final p = ProviderCatalog.all[i];
+      final key = keys[i];
       final isConnected =
           (key != null && key.isNotEmpty) || _memoryKeys.containsKey(p.id);
       if (isConnected) connected.add(p.id);
       entries.add((info: p, key: key, isConnected: isConnected));
     }
     final modelsList = await Future.wait(
-      entries.map((e) => _modelsFor(e.info, e.key, e.isConnected)),
+      entries.map(
+        (e) => _modelsFor(
+          e.info,
+          e.key,
+          e.isConnected,
+          catalog[e.info.id] ?? {},
+        ),
+      ),
     );
     final all = <Map<String, Object?>>[];
     for (var i = 0; i < entries.length; i++) {
@@ -210,7 +325,7 @@ class MarkEngineServer {
       all.add({
         'id': p.id,
         'name': p.label,
-        'env': ['${p.id.toUpperCase()}_API_KEY'],
+        'env': p.envVars,
         'models': modelsList[i],
       });
     }
@@ -222,16 +337,13 @@ class MarkEngineServer {
     };
   }
 
-  /// Ek provider ke models — cache, warna live fetch (ya fallback).
-  /// Sirf connected providers ke liye fetch hota hai, siwa OpenRouter
-  /// ke (us ka /models public hai, baghair key ke bhi list milti hai) —
-  /// baaqi ke liye network call fazool hai.
+  /// Ek provider ke models — cache, warna catalog + live merge (ya fallback).
   Future<Map<String, Object?>> _modelsFor(
     ProviderInfo info,
     String? key,
     bool connected,
+    Map<String, Object?> catalogModels,
   ) async {
-    if (!connected && info.id != 'openrouter') return {};
     final cached = _modelCache[info.id];
     if (cached != null &&
         DateTime.now().difference(cached.fetchedAt) <
@@ -240,7 +352,7 @@ class MarkEngineServer {
     }
     final inFlight = _modelFetches[info.id];
     if (inFlight != null) return inFlight;
-    final fut = (modelFetcher ?? fetchProviderModels)(info, apiKey: key);
+    final fut = _loadModels(info, key, connected, catalogModels);
     _modelFetches[info.id] = fut;
     try {
       final models = await fut;
@@ -252,6 +364,36 @@ class MarkEngineServer {
     } finally {
       _modelFetches.remove(info.id);
     }
+  }
+
+  /// Catalog models + live `/models` ka union. Catalog wali entry jeetti
+  /// hai (us ke paas poora metadata hota hai); live sirf nayi ids add
+  /// karta hai. Live sirf connected providers ke liye hota hai, siwa
+  /// OpenRouter (us ka /models public hai) aur local servers ke.
+  Future<Map<String, Object?>> _loadModels(
+    ProviderInfo info,
+    String? key,
+    bool connected,
+    Map<String, Object?> catalogModels,
+  ) async {
+    final merged = Map<String, Object?>.of(catalogModels);
+    final wantLive = connected ||
+        info.id == 'openrouter' ||
+        info.id == 'ollama' ||
+        info.id == 'vllm';
+    if (wantLive) {
+      try {
+        final live =
+            await (modelFetcher ?? fetchProviderModels)(info, apiKey: key);
+        for (final e in live.entries) {
+          merged.putIfAbsent(e.key, () => e.value);
+        }
+      } catch (_) {
+        // Live fail ho to catalog hi kaafi hai.
+      }
+    }
+    if (merged.isEmpty) return fallbackModels(info.id);
+    return merged;
   }
 
   Future<void> _handleAuth(HttpRequest req, List<String> segments) async {
@@ -309,16 +451,29 @@ class MarkEngineServer {
     res.headers.set('Cache-Control', 'no-cache');
     res.headers.set('Connection', 'keep-alive');
     final controller = StreamController<String>();
+    final done = Completer<void>();
     _sseClients.add(controller);
-    controller.stream.listen(
-      res.write,
-      onDone: () async => await res.close(),
-    );
+    _sseHandlers.add(done);
     controller.add(': connected\n\n');
-    await res.done.then((_) {
+    try {
+      await for (final line in controller.stream) {
+        res.write(line);
+        // Flush zaroori hai — is ke baghair HttpResponse events ko apne
+        // buffer me rok kar rakhta hai aur client ko kabhi kuch nahi
+        // milta (ye bhi "message nahi ja raha" ki ek wajah thi).
+        await res.flush();
+      }
+    } catch (_) {
+      // Client disconnect ho gaya — connection band kar do.
+    } finally {
       _sseClients.remove(controller);
-      controller.close();
-    });
+      await controller.close();
+      try {
+        await res.close();
+      } catch (_) {}
+      _sseHandlers.remove(done);
+      done.complete();
+    }
   }
 
   Future<void> _handleSession(HttpRequest req, List<String> segments) async {
@@ -332,7 +487,7 @@ class MarkEngineServer {
         title: (body['title'] as String?) ?? 'New session',
       );
       _sessions[session.id] = session;
-      _emit('session.created', {'session': session.toJson()});
+      _emit('session.created', {'info': session.toJson()});
       res.statusCode = 201;
       return _json(res, session.toJson());
     }
@@ -349,6 +504,18 @@ class MarkEngineServer {
       res.statusCode = 404;
       return _json(res, {'error': 'Session id chahiye.'});
     }
+    // GET /session/status — refreshSessions har dafa mangta hai. Ye
+    // session id nahi hai, is liye lookup se pehle pakro.
+    if (req.method == 'GET' &&
+        segments.length == 2 &&
+        segments[1] == 'status') {
+      return _json(res, {
+        for (final s in _sessions.values)
+          s.id: {
+            'type': _busySessions.contains(s.id) ? 'busy' : 'idle',
+          },
+      });
+    }
     final session = _sessions[segments[1]];
     if (session == null) {
       res.statusCode = 404;
@@ -358,35 +525,52 @@ class MarkEngineServer {
     if (req.method == 'GET' && segments.length == 2) {
       return _json(res, session.toJson());
     }
+    // PATCH /session/:id — rename.
+    if (req.method == 'PATCH' && segments.length == 2) {
+      final body = await _readJson(req);
+      final title = body['title'] as String?;
+      if (title != null && title.isNotEmpty) {
+        session.title = title;
+        session.updatedAt = DateTime.now();
+        _emit('session.updated', {'info': session.toJson()});
+      }
+      return _json(res, session.toJson());
+    }
     // DELETE /session/:id
     if (req.method == 'DELETE' && segments.length == 2) {
+      final gone = session.toJson();
       _sessions.remove(session.id);
-      _emit('session.deleted', {'sessionID': session.id});
+      _busySessions.remove(session.id);
+      _emit('session.deleted', {'info': gone});
       return _json(res, {'deleted': true});
     }
-    // GET /session/:id/message
+    // GET /session/:id/message — client top-level list chahta hai
+    // (`[{info, parts}]`), wrapper map nahi. `?limit=` aakhri N deta hai.
     if (req.method == 'GET' &&
         segments.length == 3 &&
         segments[2] == 'message') {
-      return _json(res, {
-        'messages': session.messages
-            .asMap()
-            .entries
-            .map((e) => {
-                  'id': 'msg_${e.key}',
-                  'sessionID': session.id,
-                  'role': e.value.role,
-                  'time': {'created': 0, 'updated': 0},
-                  'parts': [
-                    {
-                      'id': 'prt_${e.key}',
-                      'type': 'text',
-                      'text': e.value.content ?? '',
-                    },
-                  ],
-                })
-            .toList(),
-      });
+      var list =
+          session.messages.map((m) => m.entryJson(session.id)).toList();
+      final limit = int.tryParse(req.uri.queryParameters['limit'] ?? '');
+      if (limit != null && limit > 0 && list.length > limit) {
+        list = list.sublist(list.length - limit);
+      }
+      return _json(res, list);
+    }
+    // GET /session/:id/children — Mark Engine v1 me sub-agent nahi hai.
+    if (req.method == 'GET' &&
+        segments.length == 3 &&
+        segments[2] == 'children') {
+      return _json(res, []);
+    }
+    // POST /session/:id/abort — loop ko rokna Phase 2 hai; abhi kam se kam
+    // UI ko idle kar do taake spinner atak kar na rahe.
+    if (req.method == 'POST' &&
+        segments.length == 3 &&
+        segments[2] == 'abort') {
+      _busySessions.remove(session.id);
+      _emit('session.idle', {'sessionID': session.id});
+      return _json(res, {});
     }
     // POST /session/:id/prompt_async — turant jawab, kaam background me.
     if (req.method == 'POST' &&
@@ -394,135 +578,231 @@ class MarkEngineServer {
         segments[2] == 'prompt_async') {
       final body = await _readJson(req);
       final text = _extractPromptText(body);
-      final messageId = _nextId('msg');
-      session.messages.add(ChatMessage.user(text));
+      final userMsg = EngineMessage(
+        id: _nextId('msg'),
+        role: 'user',
+        content: text,
+      );
+      session.messages.add(userMsg);
       session.updatedAt = DateTime.now();
-      _emit('message.created', {
-        'message': {
-          'id': messageId,
+      // Store ke paas `message.created` ka case hi nahi hai — sirf
+      // `message.updated` + `info` chalta hai, phir text part alag se.
+      _emit('message.updated', {'info': userMsg.infoJson(session.id)});
+      _emit('message.part.updated', {
+        'part': {
+          'id': 'prt_${userMsg.id}',
           'sessionID': session.id,
-          'role': 'user',
-          'time': {'created': 0, 'updated': 0},
+          'messageID': userMsg.id,
+          'type': 'text',
+          'text': text,
         },
       });
-      // Background run — response turant.
-      unawaited(_runPrompt(session, text, body));
-      res.statusCode = 201;
-      return _json(res, {
-        'id': messageId,
+      final selection = _parseModelSelection(body);
+      _busySessions.add(session.id);
+      _emit('session.status', {
         'sessionID': session.id,
-        'role': 'user',
+        'status': {'type': 'busy'},
       });
+      // Background run — response turant.
+      unawaited(_runPrompt(session, selection));
+      res.statusCode = 201;
+      return _json(res, userMsg.infoJson(session.id));
     }
     res.statusCode = 404;
     return _json(res, {'error': 'Unknown session route.'});
   }
 
+  /// Client `model` ko Map bhejta hai (`{providerID, modelID}`) — String
+  /// cast yahan TypeError phainkta tha aur poora run khaamoshi se mar
+  /// jata tha. `"provider/model"` string bhi qabool hai; kuch na ho to
+  /// config ke defaults.
+  ({String providerId, String modelId}) _parseModelSelection(
+    Map<String, Object?> body,
+  ) {
+    final raw = body['model'];
+    if (raw is Map) {
+      final pid = raw['providerID'] as String?;
+      final mid = raw['modelID'] as String?;
+      if (pid != null && pid.isNotEmpty && mid != null && mid.isNotEmpty) {
+        return (providerId: pid, modelId: mid);
+      }
+    } else if (raw is String && raw.contains('/')) {
+      final i = raw.indexOf('/');
+      final pid = raw.substring(0, i);
+      final mid = raw.substring(i + 1);
+      if (pid.isNotEmpty && mid.isNotEmpty) {
+        return (providerId: pid, modelId: mid);
+      }
+    }
+    return (providerId: config.providerId, modelId: config.model);
+  }
+
+  /// Background run — har raasta `session.idle` par khatam hota hai
+  /// (finally), warna UI ka spinner hamesha ke liye atak jata hai. Koi bhi
+  /// throw yahan pakra jata hai aur `session.error` ke zariye UI tak
+  /// pohanchta hai; pehle throw khaamoshi se run maar deta tha.
   Future<void> _runPrompt(
     EngineSession session,
-    String text,
-    Map<String, Object?> body,
+    ({String providerId, String modelId}) selection,
   ) async {
-    final messageId = _nextId('msg');
-    final partId = _nextId('prt');
-    _emit('message.created', {
-      'message': {
-        'id': messageId,
-        'sessionID': session.id,
-        'role': 'assistant',
-        'time': {'created': 0, 'updated': 0},
-      },
-    });
-    final apiKey = await keyProvider(config.providerId);
-    if (apiKey == null || apiKey.isEmpty) {
+    final assistantMsg = EngineMessage(
+      id: _nextId('msg'),
+      role: 'assistant',
+      content: '',
+      providerId: selection.providerId,
+      modelId: selection.modelId,
+    );
+    final partId = 'prt_${assistantMsg.id}';
+    session.messages.add(assistantMsg);
+    _emit('message.updated', {'info': assistantMsg.infoJson(session.id)});
+
+    void emitTextPart(String text) {
       _emit('message.part.updated', {
         'part': {
           'id': partId,
           'sessionID': session.id,
-          'messageID': messageId,
+          'messageID': assistantMsg.id,
           'type': 'text',
-          'text': 'API key nahi mili. Settings me ${config.providerId} '
-              'ki key lagao (BYOK).',
+          'text': text,
         },
       });
-      _emit('session.idle', {'sessionID': session.id});
-      return;
     }
-    ChatProvider provider;
+
+    void emitError(String name, String message) {
+      if (assistantMsg.content.isEmpty) assistantMsg.content = message;
+      emitTextPart(assistantMsg.content);
+      _emit('session.error', {
+        'sessionID': session.id,
+        'error': {
+          'name': name,
+          'data': {'message': message},
+        },
+      });
+    }
+
     try {
-      provider = ProviderRegistry.build(
-        providerId: config.providerId,
-        apiKey: apiKey,
+      // User ne picker me jo provider/model chuna, wahi chalta hai —
+      // pehle hamesha config ka default (openrouter) chalta tha.
+      final apiKey = await keyProvider(selection.providerId);
+      if (apiKey == null || apiKey.isEmpty) {
+        emitError(
+          'MissingApiKey',
+          'API key nahi mili. Settings me ${selection.providerId} '
+          'ki key lagao (BYOK).',
+        );
+        return;
+      }
+      late final ChatProvider provider;
+      try {
+        provider = ProviderRegistry.build(
+          providerId: selection.providerId,
+          apiKey: apiKey,
+        );
+      } catch (e) {
+        emitError('ProviderError', e.toString());
+        return;
+      }
+      final ctx = await contextFactory(session.directory);
+      final loop = AgentLoop(
+        provider: provider,
+        model: selection.modelId,
+        tools: defaultTools(),
+        toolContext: ctx,
+        maxSteps: config.maxSteps,
+        contextBudgetTokens: config.contextBudgetTokens,
       );
-    } catch (e) {
-      _emit('message.part.updated', {
-        'part': {
-          'id': partId,
-          'sessionID': session.id,
-          'messageID': messageId,
-          'type': 'text',
-          'text': e.toString(),
+      final buf = StringBuffer();
+      String? loopError;
+      // Tool result event me call id nahi hoti, is liye naam se map karo.
+      final toolParts = <String, Map<String, Object?>>{};
+      final result = await loop.run(
+        systemPrompt: Constitution.buildSystemPrompt(
+          agentIdentity: 'You are Mark, a helpful AI coding agent inside '
+              'the Mark Code app. You work in the project at '
+              '${session.directory}.',
+          projectMemory: memory?.buildBlock(),
+        ),
+        // Chal raha assistant message history me nahi jata.
+        history: session.messages
+            .where((m) => m != assistantMsg)
+            .map((m) => m.toChatMessage())
+            .toList(),
+        onEvent: (event) {
+          if (event is AgentTextEvent) {
+            buf.write(event.text);
+            assistantMsg.content = buf.toString();
+            emitTextPart(buf.toString());
+          } else if (event is AgentToolCallEvent) {
+            final tpId = _nextId('prt');
+            final input = _safeJsonArgs(event.call.argumentsJson);
+            toolParts[event.call.name] = {
+              'id': tpId,
+              'callID': event.call.id,
+              'input': input,
+            };
+            _emit('message.part.updated', {
+              'part': {
+                'id': tpId,
+                'sessionID': session.id,
+                'messageID': assistantMsg.id,
+                'type': 'tool',
+                'tool': event.call.name,
+                'callID': event.call.id,
+                'state': {'status': 'running', 'input': input},
+              },
+            });
+          } else if (event is AgentToolResultEvent) {
+            final prev = toolParts[event.toolName];
+            if (prev != null) {
+              _emit('message.part.updated', {
+                'part': {
+                  'id': prev['id'],
+                  'sessionID': session.id,
+                  'messageID': assistantMsg.id,
+                  'type': 'tool',
+                  'tool': event.toolName,
+                  'callID': prev['callID'],
+                  'state': {
+                    'status': event.ok ? 'completed' : 'error',
+                    'input': prev['input'],
+                    if (event.ok) 'output': event.output,
+                    if (!event.ok) 'error': event.output,
+                  },
+                },
+              });
+            }
+          } else if (event is AgentErrorEvent) {
+            loopError = event.message;
+          }
         },
-      });
+      );
+      assistantMsg.content = result.text;
+      assistantMsg.completedAt = DateTime.now();
+      session.updatedAt = DateTime.now();
+      _emit('message.updated', {'info': assistantMsg.infoJson(session.id)});
+      if (result.finishReason == 'error') {
+        emitError(
+          'MarkEngineError',
+          loopError ?? 'Run fail ho gaya (finish: error).',
+        );
+      }
+    } catch (e) {
+      emitError('MarkEngineError', e.toString());
+    } finally {
+      _busySessions.remove(session.id);
       _emit('session.idle', {'sessionID': session.id});
-      return;
     }
-    final model = (body['model'] as String?) ?? config.model;
-    final ctx = await contextFactory(session.directory);
-    final loop = AgentLoop(
-      provider: provider,
-      model: model,
-      tools: defaultTools(),
-      toolContext: ctx,
-      maxSteps: config.maxSteps,
-      contextBudgetTokens: config.contextBudgetTokens,
-    );
-    final buf = StringBuffer();
-    final result = await loop.run(
-      systemPrompt: Constitution.buildSystemPrompt(
-        agentIdentity: 'You are Mark, a helpful AI coding agent inside '
-            'the Mark Code app. You work in the project at '
-            '${session.directory}.',
-        projectMemory: memory?.buildBlock(),
-      ),
-      history: List.of(session.messages),
-      onEvent: (event) {
-        if (event is AgentTextEvent) {
-          buf.write(event.text);
-          _emit('message.part.updated', {
-            'part': {
-              'id': partId,
-              'sessionID': session.id,
-              'messageID': messageId,
-              'type': 'text',
-              'text': buf.toString(),
-            },
-          });
-        } else if (event is AgentToolCallEvent) {
-          _emit('message.part.updated', {
-            'part': {
-              'id': _nextId('prt'),
-              'sessionID': session.id,
-              'messageID': messageId,
-              'type': 'tool',
-              'tool': event.call.name,
-              'state': {'status': 'running'},
-            },
-          });
-        }
-      },
-    );
-    session.messages.add(ChatMessage.assistant(result.text));
-    session.updatedAt = DateTime.now();
-    _emit('message.updated', {
-      'message': {
-        'id': messageId,
-        'sessionID': session.id,
-        'role': 'assistant',
-        'finish': result.finishReason,
-      },
-    });
-    _emit('session.idle', {'sessionID': session.id});
+  }
+
+  /// Tool call ke arguments JSON hain to map, warna raw string lapet kar.
+  Map<String, Object?> _safeJsonArgs(String args) {
+    try {
+      final decoded = jsonDecode(args);
+      if (decoded is Map<String, Object?>) return decoded;
+      return {'value': decoded};
+    } catch (_) {
+      return {'raw': args};
+    }
   }
 
   String _extractPromptText(Map<String, Object?> body) {

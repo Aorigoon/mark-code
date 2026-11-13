@@ -100,9 +100,21 @@ CLI + MCP, beta) ke components Flutter me nahi chalte. Is liye:
 - [x] Phase 1 — Engine v1: loop, strict rules, providers (OpenRouter
   + OpenAI-compatible catalog), tools, verify loop, memory, design
   tokens, app builder, compat server. Tests shaamil.
+- [x] Phase 1.5 — Message pipeline fix (2026-11-13): SSE `{type,
+  properties}` envelope + flush, `message.updated`/`info` keys, model
+  Map parse (pehle String cast crash karta tha), `_runPrompt` try/catch
+  + hamesha `session.idle`, history `[{info, parts}]` list, /session/status,
+  PATCH rename, abort, /agent, /command, /mcp. 33 engine tests.
+- [x] Phase 1.5 — OpenCode provider parity (2026-11-13): catalog 14 se
+  **239 providers** (OpenCode dev + live models.dev, 215 chat-ready);
+  models models.dev catalog se (8,570 chat models, 24h cache, background
+  fetch) + connected providers ke liye live `/models` merge. Native
+  adapters abhi baaqi hain (neeche).
 - [ ] Phase 2 — Wiring: engine selector se app me Mark Engine on/off;
-  proot command runner (mobile shell tools); Anthropic + Gemini native
-  adapters; baaqi providers.
+  proot command runner (mobile shell tools); native adapters: Anthropic,
+  Gemini, Bedrock (SigV4), Azure, Vertex, Cloudflare x2, AISDK x7,
+  Anthropic-compatible x3; OAuth flows (ChatGPT, Claude Agent);
+  template-URL providers ka setup (Databricks, Neon, ...).
 - [ ] Phase 3 — Media tools (image/video generation) engine me;
   subagents; MCP client; visual verify (screenshot → critique → fix).
 - [ ] Phase 4 — APK me engine default; OpenCode binary hatao; Linux +
