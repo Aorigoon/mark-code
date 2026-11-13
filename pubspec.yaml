@@ -1,7 +1,7 @@
 name: termoox
 description: Mark Code - Linux terminal + own AI agent engine (Mark Engine) for Android
 publish_to: 'none'
-version: 1.43.3+141
+version: 1.43.4+142
 environment:
   sdk: '>=3.12.0 <4.0.0'
 dependencies:

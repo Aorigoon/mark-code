@@ -66,6 +66,24 @@ class AgentErrorEvent extends AgentEvent {
   const AgentErrorEvent(this.message);
 }
 
+/// Stall recovery: is step ka aadha text/reasoning UI se hata do, taake
+/// dobara koshish saaf shuru se likhe — warna kamzor model wahi baat
+/// dohra deta hai aur chat me duplicate paragraph ban jata hai.
+class AgentTextRollbackEvent extends AgentEvent {
+  /// Is step me bheje gaye text ke characters (aakhir se kaato).
+  final int chars;
+
+  /// Is step me bheji gayi reasoning ke characters.
+  final int reasoningChars;
+
+  const AgentTextRollbackEvent(this.chars, this.reasoningChars);
+}
+
+/// Tool chalte hue user ne cancel kiya — tool ka result chhoro.
+class _ToolCancelled implements Exception {
+  const _ToolCancelled();
+}
+
 class AgentResult {
   final String text;
   final int stepsUsed;
@@ -90,11 +108,14 @@ typedef CompactionHandler = Future<String> Function(List<ChatMessage> messages);
 
 class AgentLoop {
   /// Stream stall / transient API error ke baad model ko dobara
-  /// koshish karne ka note — run marna nahi chahiye, continue karna hai.
+  /// koshish karne ka note. Aadha jawab UI se hata diya jata hai
+  /// (rollback), is liye model jawab SHURU SE dobara likhta hai —
+  /// "continue" kehte to kamzor model wahi baat dohra deta tha.
   static const continueNote =
-      '[System: pichla jawab beech me ruk gaya tha (provider stall / API error). '
-      'Wahi kaam jaari rakho — dobara shuru mat karo, jo keh chuke ho use '
-      'dohrao mat. Agar tool call adhoori reh gayi thi to use poora dobara bhejo.]';
+      '[System: pichla jawab beech me ruk gaya tha (provider stall / API error) '
+      'aur hata diya gaya hai — user ko wo nazar nahi aaya. Apna jawab DOBARA '
+      'shuru se likho, poora. Aadha ya dohra jawab mat bhejo. Agar tool call '
+      'adhoori reh gayi thi to use poora dobara bhejo.]';
 
   /// Kitni baar stall se recover kar sakte hain (ek run me).
   static const maxStallRecoveries = 3;
@@ -156,21 +177,57 @@ class AgentLoop {
     void emit(AgentEvent e) => onEvent?.call(e);
 
     // Stream stall ya transient API error ke baad run dobara shuru karo:
-    // aadha text history me daalo + "continue" kaho, agla step dobara
-    // request karega. Max 3 baar — us ke baad error. Delay max 10s
-    // (user stop ka asar zyada der tak ruka nahi rehta).
-    Future<bool> recoverFromStall(String partialText, Duration? wait) async {
+    // aadha text UI se rollback karo + "dobara shuru se likho" kaho,
+    // agla step dobara request karega. Max 3 baar — us ke baad error.
+    // Delay max 10s (user stop ka asar zyada der tak ruka nahi rehta).
+    // Aadha text history me NAHI jata — wo UI se hata diya gaya hai,
+    // history me hota to model usi se aage likhta aur user ko aadha
+    // jawab nazar aata.
+    Future<bool> recoverFromStall(
+      String partialText,
+      String partialReasoning,
+      Duration? wait,
+    ) async {
       if (stallRecoveries >= maxStallRecoveries) return false;
       stallRecoveries++;
+      emit(AgentTextRollbackEvent(partialText.length, partialReasoning.length));
       var delay = wait ?? const Duration(seconds: 2);
       if (delay > const Duration(seconds: 10)) {
         delay = const Duration(seconds: 10);
       }
       if (delay > Duration.zero) await Future.delayed(delay);
-      messages.add(ChatMessage.assistant(partialText));
       messages.add(const ChatMessage(role: 'user', content: continueNote));
-      lastText = partialText;
       return true;
+    }
+
+    // Tool chalte hue bhi cancel ho sakna chahiye — warna stop dabane
+    // ke baad bhi 120s ka command chalta rehta hai aur UI "ruk gaya"
+    // dikhata hai jab ke engine abhi bhi kaam kar raha hota hai.
+    // (Tool ka background process apni marzi se khatam hota hai — us ka
+    // result yahan ignore ho jata hai.)
+    Future<T> runCancellable<T>(Future<T> fut) {
+      final cancelled = isCancelled;
+      if (cancelled == null) return fut;
+      final completer = Completer<T>();
+      fut.then(
+        (v) {
+          if (!completer.isCompleted) completer.complete(v);
+        },
+        onError: (Object e, StackTrace s) {
+          if (!completer.isCompleted) completer.completeError(e, s);
+        },
+      );
+      Timer.periodic(const Duration(milliseconds: 500), (timer) {
+        if (completer.isCompleted) {
+          timer.cancel();
+          return;
+        }
+        if (cancelled()) {
+          timer.cancel();
+          completer.completeError(const _ToolCancelled());
+        }
+      });
+      return completer.future;
     }
 
     try {
@@ -221,6 +278,7 @@ class AgentLoop {
       ];
 
       String text = '';
+      var reasoningText = '';
       final calls = <ToolCall>[];
       var recovered = false;
       try {
@@ -234,13 +292,14 @@ class AgentLoop {
             emit(AgentTextEvent(d.text!));
           }
           if (d.reasoning != null) {
+            reasoningText += d.reasoning!;
             emit(AgentReasoningEvent(d.reasoning!));
           }
           if (d.toolCall != null) calls.add(d.toolCall!);
         }
       } on ProviderRateLimitException catch (e) {
         // 429 — thora ruk kar dobara koshish karo.
-        recovered = await recoverFromStall(text, e.retryAfter);
+        recovered = await recoverFromStall(text, reasoningText, e.retryAfter);
         if (!recovered) {
           emit(AgentErrorEvent('Rate limit: ${e.message}'));
           return AgentResult(
@@ -257,7 +316,7 @@ class AgentLoop {
           // Complete tool calls aa chuki hain — unhe execute karo,
           // stall nazar-andaaz.
         } else {
-          recovered = await recoverFromStall(text, null);
+          recovered = await recoverFromStall(text, reasoningText, null);
           if (!recovered) {
             emit(
               AgentErrorEvent(
@@ -276,7 +335,7 @@ class AgentLoop {
         }
       } on ProviderException catch (e) {
         if (isTransientProviderError(e)) {
-          recovered = await recoverFromStall(text, null);
+          recovered = await recoverFromStall(text, reasoningText, null);
         }
         if (!recovered) {
           emit(AgentErrorEvent(e.toString()));
@@ -372,9 +431,13 @@ class AgentLoop {
         }
         ToolResult result;
         try {
-          result = await tool
-              .execute(validation.args!, toolContext)
-              .timeout(toolTimeout);
+          result = await runCancellable(
+            tool.execute(validation.args!, toolContext),
+          ).timeout(toolTimeout);
+        } on _ToolCancelled {
+          // User ne beech me roka — baaqi calls chhoro, loop agle step
+          // par cancel check karke bahar nikal jayega.
+          break;
         } on TimeoutException {
           result = const ToolResult.fail('Tool timeout (120s).');
         } catch (e) {

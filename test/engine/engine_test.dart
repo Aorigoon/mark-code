@@ -1423,6 +1423,30 @@ void main() {
         'pehle socho',
       ]);
     });
+
+    test('tool chalte hue cancel ho to loop foran rukta hai', () async {
+      var cancelled = false;
+      final provider = _ScriptedProvider((_) async* {
+        yield const ChatDelta(
+          toolCall: ToolCall(id: 'c1', name: 'slow_tool', argumentsJson: '{}'),
+        );
+      });
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: [_SlowTool()],
+        toolContext: testCtx(),
+        isCancelled: () => cancelled,
+      );
+      // 100ms baad cancel — tool 5s leta hai, loop ko us ka intezar
+      // nahi karna chahiye.
+      Timer(const Duration(milliseconds: 100), () => cancelled = true);
+      final sw = Stopwatch()..start();
+      final result = await loop.run(systemPrompt: 'sys', history: const []);
+      sw.stop();
+      expect(result.finishReason, 'cancelled');
+      expect(sw.elapsed.inSeconds, lessThan(5));
+    });
   });
 
   group('AgentLoop stall recovery', () {
@@ -1469,6 +1493,46 @@ void main() {
       expect(calls, 4);
     });
 
+    test(
+      'stall recovery rollback bhejta hai, aadha text history me nahi jata',
+      () async {
+        final seen = <int, List<ChatMessage>>{};
+        final provider = _ScriptedProvider((call) async* {
+          if (call == 1) {
+            yield const ChatDelta(reasoning: 'soch');
+            yield const ChatDelta(text: 'aadha ');
+            throw TimeoutException('stall');
+          }
+          yield const ChatDelta(text: 'poora jawab');
+        }, onCall: (call, messages) => seen[call] = List.of(messages));
+        final loop = AgentLoop(
+          provider: provider,
+          model: 'm',
+          tools: const [],
+          toolContext: testCtx(),
+        );
+        final events = <AgentEvent>[];
+        final result = await loop.run(
+          systemPrompt: 'sys',
+          history: const [],
+          onEvent: events.add,
+        );
+        expect(result.finishReason, 'done');
+        expect(result.text, 'poora jawab');
+        final rollbacks = events.whereType<AgentTextRollbackEvent>().toList();
+        expect(rollbacks, hasLength(1));
+        expect(rollbacks.first.chars, 'aadha '.length);
+        expect(rollbacks.first.reasoningChars, 'soch'.length);
+        // Doosri call ki history me aadha text nahi hona chahiye.
+        final second = seen[2]!;
+        expect(
+          second.where((m) => (m.content ?? '').contains('aadha')),
+          isEmpty,
+        );
+        expect(second.last.content, contains('DOBARA'));
+      },
+    );
+
     test('5xx error par retry, 404 par foran error', () async {
       var calls5xx = 0;
       final provider5xx = _ScriptedProvider((call) async* {
@@ -1509,8 +1573,9 @@ void main() {
 /// Script wala fake provider — har call par tay shuda deltas deta hai.
 class _ScriptedProvider extends ChatProvider {
   final Stream<ChatDelta> Function(int call) _script;
+  final void Function(int call, List<ChatMessage> messages)? onCall;
   var _calls = 0;
-  _ScriptedProvider(this._script);
+  _ScriptedProvider(this._script, {this.onCall});
 
   @override
   String get id => 'scripted';
@@ -1526,6 +1591,26 @@ class _ScriptedProvider extends ChatProvider {
     int? maxTokens,
   }) {
     _calls++;
+    onCall?.call(_calls, messages);
     return _script(_calls);
+  }
+}
+
+/// 5 second lene wala fake tool — cancel-during-tool test ke liye.
+class _SlowTool extends Tool {
+  @override
+  ToolDefinition get definition => ToolDefinition(
+    name: 'slow_tool',
+    description: 'Slow tool.',
+    parameters: <String, Object?>{
+      'type': 'object',
+      'properties': <String, Object?>{},
+    },
+  );
+
+  @override
+  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
+    await Future.delayed(const Duration(seconds: 5));
+    return const ToolResult.ok('der se aaya');
   }
 }

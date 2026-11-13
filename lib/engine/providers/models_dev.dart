@@ -19,6 +19,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 /// Catalog text lane ka tareeqa — production me HTTP, tests me fake.
 typedef CatalogFetcher = Future<String> Function(Uri url);
@@ -36,7 +37,7 @@ class ModelsDevCatalog {
   Future<void>? _inFlight;
 
   ModelsDevCatalog({CatalogFetcher? fetcher})
-      : _fetchText = fetcher ?? _defaultFetch;
+    : _fetchText = fetcher ?? _defaultFetch;
 
   /// Abhi tak load hua catalog (khaali ho sakta hai) — kabhi block nahi karta.
   Map<String, Map<String, Object?>> get current => _models;
@@ -62,9 +63,13 @@ class ModelsDevCatalog {
 
   Future<void> _load() async {
     try {
-      final text = await _fetchText(Uri.parse(catalogUrl))
-          .timeout(const Duration(seconds: 20));
-      final parsed = parseModelsDevCatalog(text);
+      final text = await _fetchText(
+        Uri.parse(catalogUrl),
+      ).timeout(const Duration(seconds: 20));
+      // 10 MB JSON ka parse main isolate par seconds tak UI freeze kar
+      // deta tha (app start par Settings waghera hang lagti thi) — is
+      // liye parse background isolate me hota hai.
+      final parsed = await Isolate.run(() => parseModelsDevCatalog(text));
       if (parsed.isNotEmpty) {
         _models = parsed;
         _fetchedAt = DateTime.now();

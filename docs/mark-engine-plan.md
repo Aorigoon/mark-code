@@ -154,6 +154,17 @@ CLI + MCP, beta) ke components Flutter me nahi chalte. Is liye:
   aadha text + continue note ke saath dobara request karta hai
   (max 3 recoveries, watchdog ka 150s intezar nahi); 404/auth
   foran error. Version 1.43.3+141. 52 engine tests.
+- [x] Phase 1.9 — Rollback + startup hang + stop-during-tool (2026-11-13):
+  (1) stall recovery ab aadha text UI se rollback karta hai
+  (AgentTextRollbackEvent, text + reasoning) aur model jawab SHURU SE
+  dobara likhta hai — "continue" par kamzor model wahi baat dohra
+  deta tha (duplicate paragraph); aadha text history me bhi nahi
+  jata; (2) models.dev 10MB catalog ka parse background isolate me
+  (Isolate.run) — pehle main isolate par seconds tak UI freeze hota
+  tha, app start par Settings waghera hang lagti thi; (3) tool
+  chalte hue cancel ho sakta hai (runCancellable, 500ms poll) —
+  stop dabane ke baad 120s ka command background me nahi chalta.
+  Version 1.43.4+142. 54 engine tests.
 - [ ] Phase 2 — Wiring: engine selector se app me Mark Engine on/off;
   proot command runner (mobile shell tools); native adapters: Anthropic,
   Gemini, Bedrock (SigV4), Azure, Vertex, Cloudflare x2, AISDK x7,

@@ -956,7 +956,28 @@ class MarkEngineServer {
                 .toList(),
             onEvent: (event) {
               if (stopped || handle.cancelled) return;
-              if (event is AgentTextEvent) {
+              if (event is AgentTextRollbackEvent) {
+                // Stall recovery: is step ka aadha text/reasoning UI se
+                // hata do (dobara koshish shuru se likhegi) — warna
+                // kamzor model wahi baat dohra deta hai.
+                final full = buf.toString();
+                final keep = (full.length - event.chars).clamp(0, full.length);
+                buf
+                  ..clear()
+                  ..write(full.substring(0, keep));
+                assistantMsg.content = buf.toString();
+                emitTextPart(buf.toString());
+                final fullReasoning = reasoningBuf.toString();
+                final keepReasoning =
+                    (fullReasoning.length - event.reasoningChars).clamp(
+                      0,
+                      fullReasoning.length,
+                    );
+                reasoningBuf
+                  ..clear()
+                  ..write(fullReasoning.substring(0, keepReasoning));
+                emitReasoningPart();
+              } else if (event is AgentTextEvent) {
                 buf.write(event.text);
                 assistantMsg.content = buf.toString();
                 emitTextPart(buf.toString());
