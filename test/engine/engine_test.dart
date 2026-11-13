@@ -277,57 +277,51 @@ void main() {
       return all.firstWhere((p) => p['id'] == id) as Map<String, dynamic>;
     }
 
-    test(
-      'GET /provider live models dikhata hai, unconnected ko fallback',
-      () async {
-        final asked = <String>[];
-        final server = MarkEngineServer(
-          config: const EngineConfig(workspaceDir: '/tmp'),
-          keyProvider: (_) async => null,
-          contextFactory: (_) => throw UnimplementedError(),
-          modelsDevCatalog: emptyCatalog(),
-          modelFetcher: (info, {apiKey}) async {
-            asked.add(info.id);
-            return {
-              'openai/gpt-4o': {'id': 'openai/gpt-4o', 'name': 'GPT-4o'},
-              'openrouter/free': {
-                'id': 'openrouter/free',
-                'name': 'OpenRouter Free (auto)',
-              },
-            };
-          },
-        );
-        await server.start(port: 0);
-        try {
-          final base = 'http://127.0.0.1:${server.port}';
-          final client = HttpClient();
-          final body = await getProvider(client, base);
-          final or = providerFrom(body, 'openrouter');
-          final models = or['models'] as Map<String, dynamic>;
-          expect(
-            models.keys,
-            containsAll(['openai/gpt-4o', 'openrouter/free']),
-          );
-          expect(models['openai/gpt-4o']['name'], 'GPT-4o');
-          // Live sirf public/local lists se poocha gaya (OpenRouter +
-          // Ollama/vLLM); Groq connected nahi hai, is liye us se live
-          // nahi poocha gaya — us ko curated fallback milta hai.
-          expect(asked, containsAll(['openrouter', 'ollama', 'vllm']));
-          expect(asked, isNot(contains('groq')));
-          final groq = providerFrom(body, 'groq');
-          final groqModels = groq['models'] as Map<String, dynamic>;
-          expect(groqModels.keys, contains('openai/gpt-oss-120b'));
-          client.close();
-        } finally {
-          await server.stop();
-        }
-      },
-    );
+    test('GET /provider sirf connected ko live models deta hai', () async {
+      final asked = <String>[];
+      final server = MarkEngineServer(
+        config: const EngineConfig(workspaceDir: '/tmp'),
+        // Sirf openrouter connected hai.
+        keyProvider: (id) async => id == 'openrouter' ? 'k' : null,
+        contextFactory: (_) => throw UnimplementedError(),
+        modelsDevCatalog: emptyCatalog(),
+        modelFetcher: (info, {apiKey}) async {
+          asked.add(info.id);
+          return {
+            'openai/gpt-4o': {'id': 'openai/gpt-4o', 'name': 'GPT-4o'},
+            'openrouter/free': {
+              'id': 'openrouter/free',
+              'name': 'OpenRouter Free (auto)',
+            },
+          };
+        },
+      );
+      await server.start(port: 0);
+      try {
+        final base = 'http://127.0.0.1:${server.port}';
+        final client = HttpClient();
+        final body = await getProvider(client, base);
+        final or = providerFrom(body, 'openrouter');
+        final models = or['models'] as Map<String, dynamic>;
+        expect(models.keys, containsAll(['openai/gpt-4o', 'openrouter/free']));
+        expect(models['openai/gpt-4o']['name'], 'GPT-4o');
+        // Live sirf connected provider se poocha gaya; unconnected
+        // (groq, ollama, vllm) se bilkul nahi — gate un ko rokta hai.
+        expect(asked, ['openrouter']);
+        final groq = providerFrom(body, 'groq');
+        expect(groq['models'] as Map, isEmpty);
+        client.close();
+      } finally {
+        await server.stop();
+      }
+    });
 
     test('fetcher fail ho to fallback models aate hain', () async {
       final server = MarkEngineServer(
         config: const EngineConfig(workspaceDir: '/tmp'),
-        keyProvider: (_) async => null,
+        // OpenRouter connected hai, is liye fetcher fail hone par bhi
+        // us ko curated fallback milta hai.
+        keyProvider: (id) async => id == 'openrouter' ? 'k' : null,
         contextFactory: (_) => throw UnimplementedError(),
         modelsDevCatalog: emptyCatalog(),
         modelFetcher: (_, {apiKey}) async =>
@@ -371,12 +365,11 @@ void main() {
         final base = 'http://127.0.0.1:${server.port}';
         final client = HttpClient();
         await getProvider(client, base);
-        // 3 live calls: openrouter + ollama + vllm (public/local lists).
-        expect(calls, 3);
+        // Koi provider connected nahi — gate ki wajah se koi fetch hi nahi.
+        expect(calls, 0);
         await getProvider(client, base);
-        expect(calls, 3); // cached — dobara fetch nahi hua
-        // Key save karo → sirf openrouter ki cache clear → agla GET sirf
-        // us ko dobara fetch kare.
+        expect(calls, 0);
+        // Key save karo → openrouter connected → agla GET sirf us ko fetch kare.
         final putReq = await client.putUrl(Uri.parse('$base/auth/openrouter'));
         putReq.headers.contentType = ContentType.json;
         putReq.write(jsonEncode({'type': 'api', 'key': 'sk-test-123'}));
@@ -384,7 +377,9 @@ void main() {
         expect(putRes.statusCode, 200);
         await putRes.drain<void>();
         await getProvider(client, base);
-        expect(calls, 4);
+        expect(calls, 1);
+        await getProvider(client, base);
+        expect(calls, 1); // cached — dobara fetch nahi hua
         client.close();
       } finally {
         await server.stop();
@@ -807,7 +802,9 @@ void main() {
       expect(catalog.isLoaded, isTrue);
       final server = MarkEngineServer(
         config: const EngineConfig(workspaceDir: '/tmp'),
-        keyProvider: (_) async => null,
+        // Sirf groq + openrouter connected — baaqi ko models nahi milne chahiye.
+        keyProvider: (id) async =>
+            (id == 'groq' || id == 'openrouter') ? 'k' : null,
         contextFactory: (_) => throw UnimplementedError(),
         modelsDevCatalog: catalog,
         // Live fetcher sirf OpenRouter ke liye ek nayi id deta hai.
@@ -836,18 +833,63 @@ void main() {
         expect(all.length, 239);
         Map<String, dynamic> providerFrom(String id) =>
             all.firstWhere((p) => p['id'] == id) as Map<String, dynamic>;
-        // Groq connected nahi hai, phir bhi catalog se models dikhte hain.
+        // Groq connected hai — catalog se models dikhte hain.
         final groq = providerFrom('groq');
         final groqModels = groq['models'] as Map<String, dynamic>;
         expect(groqModels.keys, contains('llama-3.3-70b-versatile'));
         expect(groqModels.keys, isNot(contains('~groq/latest')));
         expect(groqModels.keys, isNot(contains('image-model')));
         expect(groq['env'], contains('GROQ_API_KEY'));
+        // Deepseek unconnected hai — catalog me na hone ke bawajood bhi
+        // fallback models nahi milne chahiye (gate unconnected ko rokta hai).
+        final deepseek = providerFrom('deepseek');
+        expect(deepseek['models'] as Map, isEmpty);
+        expect(
+          (body['connected'] as List),
+          containsAll(['groq', 'openrouter']),
+        );
         // OpenRouter: catalog model + live-only model dono.
         final orModels =
             providerFrom('openrouter')['models'] as Map<String, dynamic>;
         expect(orModels.keys, contains('openai/gpt-4o'));
         expect(orModels.keys, contains('live-only-model'));
+        client.close();
+      } finally {
+        await server.stop();
+      }
+    });
+
+    test('GET /provider sirf connected providers ko models deta hai', () async {
+      // Groq ke paas sample catalog me models hain, lekin key sirf
+      // OpenRouter ki hai — gate ko groq ke models rokne chahiye.
+      final catalog = ModelsDevCatalog(fetcher: (_) async => sample);
+      await catalog.loadForTest();
+      final server = MarkEngineServer(
+        config: const EngineConfig(workspaceDir: '/tmp'),
+        keyProvider: (id) async => id == 'openrouter' ? 'k' : null,
+        contextFactory: (_) => throw UnimplementedError(),
+        modelsDevCatalog: catalog,
+        modelFetcher: (_, {apiKey}) async => <String, Object?>{},
+      );
+      await server.start(port: 0);
+      try {
+        final client = HttpClient();
+        final req = await client.getUrl(
+          Uri.parse('http://127.0.0.1:${server.port}/provider'),
+        );
+        final res = await req.close();
+        expect(res.statusCode, 200);
+        final body =
+            jsonDecode(await res.transform(utf8.decoder).join())
+                as Map<String, dynamic>;
+        expect((body['connected'] as List), ['openrouter']);
+        final all = body['all'] as List;
+        Map<String, dynamic> providerFrom(String id) =>
+            all.firstWhere((p) => p['id'] == id) as Map<String, dynamic>;
+        final orModels =
+            providerFrom('openrouter')['models'] as Map<String, dynamic>;
+        expect(orModels.keys, contains('openai/gpt-4o'));
+        expect(providerFrom('groq')['models'] as Map, isEmpty);
         client.close();
       } finally {
         await server.stop();

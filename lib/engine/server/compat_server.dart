@@ -433,6 +433,9 @@ class MarkEngineServer {
   /// models.dev catalog se aate hain (OpenCode ka asal rasta — har
   /// provider ke saare models), phir connected providers ke liye live
   /// `/models` se merge hote hain (catalog se nayi ids bhi aa jati hain).
+  /// Sirf connected providers ko models milte hain — unconnected ko
+  /// khaali map (Zain ka rule: Models page/sheet me sirf connected
+  /// providers dikhte hain; is se jawab bhi chhota aur tez hota hai).
   Future<Map<String, Object?>> _providerCatalogJson() async {
     // Catalog background me load hota hai — pehli call kabhi is ka
     // intezar nahi karti; load hote hi cache clear ho kar agli call me
@@ -457,10 +460,13 @@ class MarkEngineServer {
       if (isConnected) connected.add(p.id);
       entries.add((info: p, key: key, isConnected: isConnected));
     }
+    // Models sirf connected providers ke liye — unconnected ko khaali map
+    // (gate yahan hai taake koi bhi UI ghalti se unconnected models na dikhaye).
     final modelsList = await Future.wait(
       entries.map(
-        (e) =>
-            _modelsFor(e.info, e.key, e.isConnected, catalog[e.info.id] ?? {}),
+        (e) => e.isConnected
+            ? _modelsFor(e.info, e.key, true, catalog[e.info.id] ?? {})
+            : Future.value(<String, Object?>{}),
       ),
     );
     final all = <Map<String, Object?>>[];
@@ -512,8 +518,8 @@ class MarkEngineServer {
 
   /// Catalog models + live `/models` ka union. Catalog wali entry jeetti
   /// hai (us ke paas poora metadata hota hai); live sirf nayi ids add
-  /// karta hai. Live sirf connected providers ke liye hota hai, siwa
-  /// OpenRouter (us ka /models public hai) aur local servers ke.
+  /// karta hai. Live /models sirf connected providers ke liye (unconnected
+  /// ko _providerCatalogJson ka gate pehle hi rok deta hai).
   Future<Map<String, Object?>> _loadModels(
     ProviderInfo info,
     String? key,
@@ -521,12 +527,7 @@ class MarkEngineServer {
     Map<String, Object?> catalogModels,
   ) async {
     final merged = Map<String, Object?>.of(catalogModels);
-    final wantLive =
-        connected ||
-        info.id == 'openrouter' ||
-        info.id == 'ollama' ||
-        info.id == 'vllm';
-    if (wantLive) {
+    if (connected) {
       try {
         final live = await (modelFetcher ?? fetchProviderModels)(
           info,

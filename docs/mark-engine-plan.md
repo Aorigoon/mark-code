@@ -119,6 +119,14 @@ CLI + MCP, beta) ke components Flutter me nahi chalte. Is liye:
   loop rukta hai). Reasoning deltas thinking block me dikhte hain
   (`reasoning_content`). Model sheet me sirf connected providers ke
   models. 42 engine tests.
+- [x] Phase 1.6b — Models page fix (2026-11-13): asal Models page
+  (Settings > Models, `models_screen.dart`) me bhi connected-only filter
+  — pehle sirf picker sheet fix ki thi, page reh gaya tha (Zain ne
+  uninstall + reinstall karke pakra). Server bhi ab sirf connected
+  providers ko models deta hai (`_providerCatalogJson` me gate) taake
+  koi bhi UI unconnected models na dikha sake; `/provider` ka jawab
+  bhi chhota hua. Version 1.43.1+139 (har release par bump — v4/v5 ka
+  ek hi version hone se farq pata nahi chalta tha). 43 engine tests.
 - [ ] Phase 2 — Wiring: engine selector se app me Mark Engine on/off;
   proot command runner (mobile shell tools); native adapters: Anthropic,
   Gemini, Bedrock (SigV4), Azure, Vertex, Cloudflare x2, AISDK x7,
