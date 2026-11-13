@@ -178,6 +178,8 @@ void main() {
           keys[id] = key;
         },
         contextFactory: (_) => throw UnimplementedError(),
+        // Network par nahi jana — is test me models se matlab nahi.
+        modelFetcher: (_, {apiKey}) async => <String, Object?>{},
       );
       await server.start(port: 0);
       try {
@@ -221,6 +223,7 @@ void main() {
         config: const EngineConfig(workspaceDir: '/tmp'),
         keyProvider: (_) async => null,
         contextFactory: (_) => throw UnimplementedError(),
+        modelFetcher: (_, {apiKey}) async => <String, Object?>{},
       );
       await server.start(port: 0);
       try {
@@ -232,6 +235,123 @@ void main() {
         final res = await req.close();
         expect(res.statusCode, 400);
         await res.drain<void>();
+        client.close();
+      } finally {
+        await server.stop();
+      }
+    });
+  });
+
+  group('MarkEngineServer models', () {
+    Future<Map<String, dynamic>> getProvider(
+        HttpClient client, String base) async {
+      final req = await client.getUrl(Uri.parse('$base/provider'));
+      final res = await req.close();
+      expect(res.statusCode, 200);
+      return jsonDecode(await res.transform(utf8.decoder).join())
+          as Map<String, dynamic>;
+    }
+
+    Map<String, dynamic> providerFrom(Map<String, dynamic> body, String id) {
+      final all = body['all'] as List;
+      return all.firstWhere((p) => p['id'] == id) as Map<String, dynamic>;
+    }
+
+    test('GET /provider live models dikhata hai, unconnected ke nahi',
+        () async {
+      final asked = <String>[];
+      final server = MarkEngineServer(
+        config: const EngineConfig(workspaceDir: '/tmp'),
+        keyProvider: (_) async => null,
+        contextFactory: (_) => throw UnimplementedError(),
+        modelFetcher: (info, {apiKey}) async {
+          asked.add(info.id);
+          return {
+            'openai/gpt-4o': {'id': 'openai/gpt-4o', 'name': 'GPT-4o'},
+            'openrouter/free': {
+              'id': 'openrouter/free',
+              'name': 'OpenRouter Free (auto)',
+            },
+          };
+        },
+      );
+      await server.start(port: 0);
+      try {
+        final base = 'http://127.0.0.1:${server.port}';
+        final client = HttpClient();
+        final body = await getProvider(client, base);
+        final or = providerFrom(body, 'openrouter');
+        final models = or['models'] as Map<String, dynamic>;
+        expect(models.keys, containsAll(['openai/gpt-4o', 'openrouter/free']));
+        expect(models['openai/gpt-4o']['name'], 'GPT-4o');
+        // Sirf OpenRouter se poocha gaya (public list); Groq connected
+        // nahi hai, is liye us ke models khaali hain.
+        expect(asked, ['openrouter']);
+        final groq = providerFrom(body, 'groq');
+        expect((groq['models'] as Map).isEmpty, isTrue);
+        client.close();
+      } finally {
+        await server.stop();
+      }
+    });
+
+    test('fetcher fail ho to fallback models aate hain', () async {
+      final server = MarkEngineServer(
+        config: const EngineConfig(workspaceDir: '/tmp'),
+        keyProvider: (_) async => null,
+        contextFactory: (_) => throw UnimplementedError(),
+        modelFetcher: (_, {apiKey}) async =>
+            throw const SocketException('offline'),
+      );
+      await server.start(port: 0);
+      try {
+        final base = 'http://127.0.0.1:${server.port}';
+        final client = HttpClient();
+        final body = await getProvider(client, base);
+        final or = providerFrom(body, 'openrouter');
+        final models = or['models'] as Map<String, dynamic>;
+        expect(models.keys, contains('openrouter/free'));
+        expect(models.keys, contains('google/gemma-4-26b-a4b-it:free'));
+        client.close();
+      } finally {
+        await server.stop();
+      }
+    });
+
+    test('models cache hote hain, PUT /auth cache clear karta hai', () async {
+      var calls = 0;
+      final keys = <String, String>{};
+      final server = MarkEngineServer(
+        config: const EngineConfig(workspaceDir: '/tmp'),
+        keyProvider: (id) async => keys[id],
+        keySaver: (id, key) async {
+          keys[id] = key;
+        },
+        contextFactory: (_) => throw UnimplementedError(),
+        modelFetcher: (info, {apiKey}) async {
+          calls++;
+          return {
+            'm1': {'id': 'm1', 'name': 'M1'},
+          };
+        },
+      );
+      await server.start(port: 0);
+      try {
+        final base = 'http://127.0.0.1:${server.port}';
+        final client = HttpClient();
+        await getProvider(client, base);
+        expect(calls, 1);
+        await getProvider(client, base);
+        expect(calls, 1); // cached — dobara fetch nahi hua
+        // Key save karo → cache clear → agla GET dobara fetch kare.
+        final putReq = await client.putUrl(Uri.parse('$base/auth/openrouter'));
+        putReq.headers.contentType = ContentType.json;
+        putReq.write(jsonEncode({'type': 'api', 'key': 'sk-test-123'}));
+        final putRes = await putReq.close();
+        expect(putRes.statusCode, 200);
+        await putRes.drain<void>();
+        await getProvider(client, base);
+        expect(calls, 2);
         client.close();
       } finally {
         await server.stop();

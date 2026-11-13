@@ -19,6 +19,7 @@ import '../engine_config.dart';
 import '../loop/agent_loop.dart';
 import '../loop/strict_rules.dart';
 import '../memory/engine_memory.dart';
+import '../providers/model_listing.dart';
 import '../providers/provider.dart';
 import '../providers/registry.dart';
 import '../tools/builtin_tools.dart';
@@ -51,6 +52,13 @@ class EngineSession {
       };
 }
 
+/// Ek provider ki cached model list + fetch ka waqt.
+class _CachedModels {
+  final Map<String, Object?> models;
+  final DateTime fetchedAt;
+  const _CachedModels(this.models, this.fetchedAt);
+}
+
 /// Mark Engine ka local server.
 class MarkEngineServer {
   static const defaultHost = '127.0.0.1';
@@ -69,12 +77,21 @@ class MarkEngineServer {
   final Future<ToolContext> Function(String workspaceDir) contextFactory;
   final EngineMemory? memory;
 
+  /// Models lane ka tareeqa — null ho to asal [fetchProviderModels]
+  /// (live /models + fallback). Tests fake dete hain.
+  final ModelFetcher? modelFetcher;
+
   HttpServer? _server;
   final Map<String, EngineSession> _sessions = {};
   final List<StreamController<String>> _sseClients = [];
 
   /// keySaver null ho to PUT /auth ki keys yahan rehti hain.
   final Map<String, String> _memoryKeys = {};
+
+  /// Provider models ki cache (30 min TTL) + in-flight fetches, taake
+  /// GET /provider har dafa network par na jaye.
+  final Map<String, _CachedModels> _modelCache = {};
+  final Map<String, Future<Map<String, Object?>>> _modelFetches = {};
   int _seq = 0;
 
   bool get isRunning => _server != null;
@@ -86,6 +103,7 @@ class MarkEngineServer {
     required this.contextFactory,
     this.keySaver,
     this.memory,
+    this.modelFetcher,
   });
 
   Future<void> start({
@@ -170,22 +188,30 @@ class MarkEngineServer {
   /// GET /provider aur GET /config/providers ka jawab — OpenCode wali
   /// shakal (`all`/`providers`, `default`, `connected`). `connected` me
   /// wahi provider aate hain jin ki key save hai, taake Providers screen
-  /// "Connected" dikhaye aur MarkBrain wiring kaam kare.
+  /// "Connected" dikhaye aur MarkBrain wiring kaam kare. `models` live
+  /// fetch hote hain (parallel, 10s cap) — baghair is ke model picker
+  /// khaali rehta hai.
   Future<Map<String, Object?>> _providerCatalogJson() async {
     final connected = <String>[];
-    final all = <Map<String, Object?>>[];
+    final entries = <({ProviderInfo info, String? key, bool isConnected})>[];
     for (final p in ProviderCatalog.all) {
       final key = await keyProvider(p.id);
-      if ((key != null && key.isNotEmpty) ||
-          _memoryKeys.containsKey(p.id)) {
-        connected.add(p.id);
-      }
+      final isConnected =
+          (key != null && key.isNotEmpty) || _memoryKeys.containsKey(p.id);
+      if (isConnected) connected.add(p.id);
+      entries.add((info: p, key: key, isConnected: isConnected));
+    }
+    final modelsList = await Future.wait(
+      entries.map((e) => _modelsFor(e.info, e.key, e.isConnected)),
+    );
+    final all = <Map<String, Object?>>[];
+    for (var i = 0; i < entries.length; i++) {
+      final p = entries[i].info;
       all.add({
         'id': p.id,
         'name': p.label,
         'env': ['${p.id.toUpperCase()}_API_KEY'],
-        // Models abhi catalog me nahi hain (Phase 2: provider API se).
-        'models': <String, Object?>{},
+        'models': modelsList[i],
       });
     }
     return {
@@ -194,6 +220,38 @@ class MarkEngineServer {
       'default': <String, Object?>{},
       'connected': connected,
     };
+  }
+
+  /// Ek provider ke models — cache, warna live fetch (ya fallback).
+  /// Sirf connected providers ke liye fetch hota hai, siwa OpenRouter
+  /// ke (us ka /models public hai, baghair key ke bhi list milti hai) —
+  /// baaqi ke liye network call fazool hai.
+  Future<Map<String, Object?>> _modelsFor(
+    ProviderInfo info,
+    String? key,
+    bool connected,
+  ) async {
+    if (!connected && info.id != 'openrouter') return {};
+    final cached = _modelCache[info.id];
+    if (cached != null &&
+        DateTime.now().difference(cached.fetchedAt) <
+            const Duration(minutes: 30)) {
+      return cached.models;
+    }
+    final inFlight = _modelFetches[info.id];
+    if (inFlight != null) return inFlight;
+    final fut = (modelFetcher ?? fetchProviderModels)(info, apiKey: key);
+    _modelFetches[info.id] = fut;
+    try {
+      final models = await fut;
+      _modelCache[info.id] = _CachedModels(models, DateTime.now());
+      return models;
+    } catch (_) {
+      // Fetcher phat gaya to bhi /provider 500 nahi hoga — fallback dikhega.
+      return fallbackModels(info.id);
+    } finally {
+      _modelFetches.remove(info.id);
+    }
   }
 
   Future<void> _handleAuth(HttpRequest req, List<String> segments) async {
@@ -237,6 +295,8 @@ class MarkEngineServer {
       } else {
         _memoryKeys[providerId] = key;
       }
+      // Nayi key = models dobara fetch hon (purani cache bekaar hai).
+      _modelCache.remove(providerId);
       return _json(res, {'type': type, 'providerID': providerId});
     }
     res.statusCode = 404;
