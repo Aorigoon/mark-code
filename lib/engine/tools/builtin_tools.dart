@@ -10,49 +10,63 @@ import '../loop/tool_call_validator.dart';
 import '../providers/provider.dart';
 import 'tool.dart';
 
-String _resolve(String workspace, String path) {
-  if (ToolCallValidator.isPathInsideWorkspace(workspace, path)) {
-    if (path.startsWith('/')) return path;
-    return '$workspace/$path';
+String _resolve(ToolContext ctx, String path) {
+  var p = path;
+  // Mobile: model ko guest path nazar aata hai ('/root/projects/...')
+  // lekin file tools host path par kaam karte hain. Guest-absolute path
+  // ko host path me badlo — warna har absolute path "workspace ke bahar"
+  // keh kar fail hota tha (v8 se pehle yahi hota raha).
+  final guest = ctx.guestWorkspaceDir;
+  if (guest != null && guest.isNotEmpty && p.startsWith('/')) {
+    final g = guest.endsWith('/')
+        ? guest.substring(0, guest.length - 1)
+        : guest;
+    if (p == g || p.startsWith('$g/')) {
+      p = ctx.workspaceDir + p.substring(g.length);
+    }
+  }
+  final workspace = ctx.workspaceDir;
+  if (ToolCallValidator.isPathInsideWorkspace(workspace, p)) {
+    if (p.startsWith('/')) return p;
+    return '$workspace/$p';
   }
   throw ArgumentError('Path workspace ke bahar hai: $path');
 }
 
 Map<String, Object?> _strProp(String desc) => {
-      'type': 'string',
-      'description': desc,
-    };
+  'type': 'string',
+  'description': desc,
+};
 
 /// File parho (poori ya lines ki range).
 class ReadFileTool extends Tool {
   @override
   ToolDefinition get definition => ToolDefinition(
-        name: 'read_file',
-        description: 'File parho. Edit karne se pehle hamesha pehle parho.',
-        parameters: {
-          'type': 'object',
-          'properties': {
-            'path': _strProp('Workspace-relative path.'),
-            'offset': {
-              'type': 'integer',
-              'description': 'Pehli line (1-based). Default 1.',
-            },
-            'limit': {
-              'type': 'integer',
-              'description': 'Kitni lines parhni hain. Default 200.',
-            },
-          },
-          'required': ['path'],
+    name: 'read_file',
+    description: 'File parho. Edit karne se pehle hamesha pehle parho.',
+    parameters: {
+      'type': 'object',
+      'properties': {
+        'path': _strProp(
+          'Workspace-relative path (jaise lib/main.dart), ya workspace ka absolute path.',
+        ),
+        'offset': {
+          'type': 'integer',
+          'description': 'Pehli line (1-based). Default 1.',
         },
-      );
+        'limit': {
+          'type': 'integer',
+          'description': 'Kitni lines parhni hain. Default 200.',
+        },
+      },
+      'required': ['path'],
+    },
+  );
 
   @override
-  Future<ToolResult> execute(
-    Map<String, Object?> args,
-    ToolContext ctx,
-  ) async {
+  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
     try {
-      final full = _resolve(ctx.workspaceDir, args['path'] as String);
+      final full = _resolve(ctx, args['path'] as String);
       final file = File(full);
       if (!await file.exists()) {
         return ToolResult.fail('File nahi mili: ${args['path']}');
@@ -80,26 +94,25 @@ class ReadFileTool extends Tool {
 class WriteFileTool extends Tool {
   @override
   ToolDefinition get definition => ToolDefinition(
-        name: 'write_file',
-        description:
-            'File likho (nayi banao ya poori overwrite karo). Chhoti tabdeeli ke liye edit_file use karo.',
-        parameters: {
-          'type': 'object',
-          'properties': {
-            'path': _strProp('Workspace-relative path.'),
-            'content': _strProp('Poora content.'),
-          },
-          'required': ['path', 'content'],
-        },
-      );
+    name: 'write_file',
+    description:
+        'File likho (nayi banao ya poori overwrite karo). Chhoti tabdeeli ke liye edit_file use karo.',
+    parameters: {
+      'type': 'object',
+      'properties': {
+        'path': _strProp(
+          'Workspace-relative path (jaise lib/main.dart), ya workspace ka absolute path.',
+        ),
+        'content': _strProp('Poora content.'),
+      },
+      'required': ['path', 'content'],
+    },
+  );
 
   @override
-  Future<ToolResult> execute(
-    Map<String, Object?> args,
-    ToolContext ctx,
-  ) async {
+  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
     try {
-      final full = _resolve(ctx.workspaceDir, args['path'] as String);
+      final full = _resolve(ctx, args['path'] as String);
       final file = File(full);
       await file.parent.create(recursive: true);
       await file.writeAsString(args['content'] as String);
@@ -114,27 +127,26 @@ class WriteFileTool extends Tool {
 class EditFileTool extends Tool {
   @override
   ToolDefinition get definition => ToolDefinition(
-        name: 'edit_file',
-        description:
-            'File me exact text badlo. old_text bilkul same hona chahiye (whitespace samet). Pehli occurrence badalti hai.',
-        parameters: {
-          'type': 'object',
-          'properties': {
-            'path': _strProp('Workspace-relative path.'),
-            'old_text': _strProp('Badalne wala exact text.'),
-            'new_text': _strProp('Naya text (khaali ho to delete).'),
-          },
-          'required': ['path', 'old_text', 'new_text'],
-        },
-      );
+    name: 'edit_file',
+    description:
+        'File me exact text badlo. old_text bilkul same hona chahiye (whitespace samet). Pehli occurrence badalti hai.',
+    parameters: {
+      'type': 'object',
+      'properties': {
+        'path': _strProp(
+          'Workspace-relative path (jaise lib/main.dart), ya workspace ka absolute path.',
+        ),
+        'old_text': _strProp('Badalne wala exact text.'),
+        'new_text': _strProp('Naya text (khaali ho to delete).'),
+      },
+      'required': ['path', 'old_text', 'new_text'],
+    },
+  );
 
   @override
-  Future<ToolResult> execute(
-    Map<String, Object?> args,
-    ToolContext ctx,
-  ) async {
+  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
     try {
-      final full = _resolve(ctx.workspaceDir, args['path'] as String);
+      final full = _resolve(ctx, args['path'] as String);
       final file = File(full);
       if (!await file.exists()) {
         return ToolResult.fail('File nahi mili: ${args['path']}');
@@ -147,10 +159,7 @@ class EditFileTool extends Tool {
           'old_text file me nahi mila. Pehle read_file se exact text dekho.',
         );
       }
-      final updated = content.replaceFirst(
-        oldText,
-        args['new_text'] as String,
-      );
+      final updated = content.replaceFirst(oldText, args['new_text'] as String);
       await file.writeAsString(updated);
       return ToolResult.ok('Edit ho gaya: ${args['path']}');
     } catch (e) {
@@ -163,24 +172,23 @@ class EditFileTool extends Tool {
 class ListFilesTool extends Tool {
   @override
   ToolDefinition get definition => ToolDefinition(
-        name: 'list_files',
-        description: 'Directory me files/folders dikhao (2 levels tak).',
-        parameters: {
-          'type': 'object',
-          'properties': {
-            'path': _strProp('Workspace-relative path. Default "."'),
-          },
-        },
-      );
+    name: 'list_files',
+    description: 'Directory me files/folders dikhao (2 levels tak).',
+    parameters: {
+      'type': 'object',
+      'properties': {
+        'path': _strProp(
+          'Workspace-relative path (default "."), ya workspace ka absolute path.',
+        ),
+      },
+    },
+  );
 
   @override
-  Future<ToolResult> execute(
-    Map<String, Object?> args,
-    ToolContext ctx,
-  ) async {
+  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
     try {
       final rel = (args['path'] as String?) ?? '.';
-      final full = _resolve(ctx.workspaceDir, rel);
+      final full = _resolve(ctx, rel);
       final dir = Directory(full);
       if (!await dir.exists()) {
         return ToolResult.fail('Directory nahi mili: $rel');
@@ -214,26 +222,20 @@ class SearchTextTool extends Tool {
 
   @override
   ToolDefinition get definition => ToolDefinition(
-        name: 'search_text',
-        description: 'Workspace ki files me text dhoondo. Pehle search, phir edit.',
-        parameters: {
-          'type': 'object',
-          'properties': {
-            'query': _strProp('Dhoondhne wala text.'),
-            'max_results': {
-              'type': 'integer',
-              'description': 'Default 30.',
-            },
-          },
-          'required': ['query'],
-        },
-      );
+    name: 'search_text',
+    description: 'Workspace ki files me text dhoondo. Pehle search, phir edit.',
+    parameters: {
+      'type': 'object',
+      'properties': {
+        'query': _strProp('Dhoondhne wala text.'),
+        'max_results': {'type': 'integer', 'description': 'Default 30.'},
+      },
+      'required': ['query'],
+    },
+  );
 
   @override
-  Future<ToolResult> execute(
-    Map<String, Object?> args,
-    ToolContext ctx,
-  ) async {
+  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
     try {
       final query = args['query'] as String;
       final maxResults = (args['max_results'] as num?)?.toInt() ?? 30;
@@ -269,27 +271,21 @@ class SearchTextTool extends Tool {
 class RunCommandTool extends Tool {
   @override
   ToolDefinition get definition => ToolDefinition(
-        name: 'run_command',
-        description:
-            'Shell command chalao (test, build, analyze...). Output cut ho sakta hai. Destructive commands (rm -rf, format) mat chalao.',
-        parameters: {
-          'type': 'object',
-          'properties': {
-            'command': _strProp('Chalane wala command.'),
-            'timeout_seconds': {
-              'type': 'integer',
-              'description': 'Default 120.',
-            },
-          },
-          'required': ['command'],
-        },
-      );
+    name: 'run_command',
+    description:
+        'Shell command chalao (test, build, analyze...) — proot Ubuntu ke andar chalta hai, koi terminal nahi. Interactive command (vim, nano, ssh, prompt maangne wala) kabhi mat chalao. Koi tool (python/node/git) istemal karne se pehle `which` se check karo, na ho to apt-get install -y se install karo. Output cut ho sakta hai. Destructive commands (rm -rf, format) mat chalao.',
+    parameters: {
+      'type': 'object',
+      'properties': {
+        'command': _strProp('Chalane wala command.'),
+        'timeout_seconds': {'type': 'integer', 'description': 'Default 120.'},
+      },
+      'required': ['command'],
+    },
+  );
 
   @override
-  Future<ToolResult> execute(
-    Map<String, Object?> args,
-    ToolContext ctx,
-  ) async {
+  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
     final command = args['command'] as String;
     const blocked = ['rm -rf /', 'rm -rf ~', 'mkfs', 'dd if='];
     for (final b in blocked) {
@@ -297,8 +293,9 @@ class RunCommandTool extends Tool {
         return ToolResult.fail('Ye command allowed nahi: $b');
       }
     }
-    final timeout =
-        Duration(seconds: (args['timeout_seconds'] as num?)?.toInt() ?? 120);
+    final timeout = Duration(
+      seconds: (args['timeout_seconds'] as num?)?.toInt() ?? 120,
+    );
     final res = await ctx.runner.run(
       command,
       cwd: ctx.workspaceDir,
@@ -310,9 +307,7 @@ class RunCommandTool extends Tool {
     if (res.timedOut) out.writeln('[timeout]');
     final text = truncateOutput(out.toString());
     if (!res.ok) {
-      return ToolResult.fail(
-        'Exit ${res.exitCode}:\n$text',
-      );
+      return ToolResult.fail('Exit ${res.exitCode}:\n$text');
     }
     return ToolResult.ok(text.isEmpty ? '(koi output nahi)' : text);
   }
@@ -320,10 +315,10 @@ class RunCommandTool extends Tool {
 
 /// Saare built-in tools ek jagah.
 List<Tool> defaultTools() => [
-      ReadFileTool(),
-      WriteFileTool(),
-      EditFileTool(),
-      ListFilesTool(),
-      SearchTextTool(),
-      RunCommandTool(),
-    ];
+  ReadFileTool(),
+  WriteFileTool(),
+  EditFileTool(),
+  ListFilesTool(),
+  SearchTextTool(),
+  RunCommandTool(),
+];

@@ -13,6 +13,7 @@ import 'package:termoox/engine/providers/openai_compatible.dart';
 import 'package:termoox/engine/providers/provider.dart';
 import 'package:termoox/engine/providers/registry.dart';
 import 'package:termoox/engine/server/compat_server.dart';
+import 'package:termoox/engine/tools/builtin_tools.dart';
 import 'package:termoox/engine/tools/command_runner.dart';
 import 'package:termoox/engine/tools/tool.dart';
 
@@ -106,6 +107,57 @@ void main() {
         ),
         isFalse,
       );
+    });
+  });
+
+  group('Guest paths (proot)', () {
+    late Directory tmp;
+
+    setUp(() async {
+      tmp = await Directory.systemTemp.createTemp('mark-guest-');
+    });
+
+    tearDown(() async {
+      if (await tmp.exists()) await tmp.delete(recursive: true);
+    });
+
+    ToolContext guestCtx() => ToolContext(
+      workspaceDir: tmp.path,
+      guestWorkspaceDir: '/root/projects',
+      runner: NativeCommandRunner(),
+    );
+
+    test('guest-absolute path host par likhta hai', () async {
+      final res = await WriteFileTool().execute({
+        'path': '/root/projects/sub/a.txt',
+        'content': 'hello',
+      }, guestCtx());
+      expect(res.ok, isTrue);
+      expect(await File('${tmp.path}/sub/a.txt').readAsString(), 'hello');
+    });
+
+    test('guest workspace root list hota hai', () async {
+      await File('${tmp.path}/x.txt').writeAsString('x');
+      final res = await ListFilesTool().execute({
+        'path': '/root/projects',
+      }, guestCtx());
+      expect(res.ok, isTrue);
+      expect(res.output, contains('x.txt'));
+    });
+
+    test('guest workspace ke bahar ka absolute path reject hota hai', () async {
+      final res = await WriteFileTool().execute({
+        'path': '/etc/passwd',
+        'content': 'nope',
+      }, guestCtx());
+      expect(res.ok, isFalse);
+    });
+
+    test('guest path me .. traversal reject hota hai', () async {
+      final res = await ReadFileTool().execute({
+        'path': '/root/projects/../../etc/passwd',
+      }, guestCtx());
+      expect(res.ok, isFalse);
     });
   });
 
@@ -1370,6 +1422,86 @@ void main() {
       expect(events.whereType<AgentReasoningEvent>().map((e) => e.text), [
         'pehle socho',
       ]);
+    });
+  });
+
+  group('AgentLoop stall recovery', () {
+    ToolContext testCtx() =>
+        ToolContext(workspaceDir: '/tmp', runner: NativeCommandRunner());
+
+    test('stall ke baad loop continue karta hai (dobara request)', () async {
+      var calls = 0;
+      final provider = _ScriptedProvider((call) async* {
+        calls = call;
+        if (call == 1) {
+          yield const ChatDelta(text: 'aadha ');
+          throw TimeoutException('stall');
+        }
+        yield const ChatDelta(text: 'poora jawab');
+      });
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+      );
+      final result = await loop.run(systemPrompt: 'sys', history: const []);
+      expect(result.finishReason, 'done');
+      expect(result.text, 'poora jawab');
+      expect(calls, 2);
+    });
+
+    test('lagatar stall par 3 recoveries ke baad error aata hai', () async {
+      var calls = 0;
+      final provider = _ScriptedProvider((call) async* {
+        calls = call;
+        throw TimeoutException('stall');
+      });
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+      );
+      final result = await loop.run(systemPrompt: 'sys', history: const []);
+      expect(result.finishReason, 'error');
+      // 1 pehli koshish + 3 recoveries.
+      expect(calls, 4);
+    });
+
+    test('5xx error par retry, 404 par foran error', () async {
+      var calls5xx = 0;
+      final provider5xx = _ScriptedProvider((call) async* {
+        calls5xx = call;
+        if (call == 1) {
+          throw const ProviderException('server down', 503);
+        }
+        yield const ChatDelta(text: 'wapas aa gaya');
+      });
+      final loop5xx = AgentLoop(
+        provider: provider5xx,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+      );
+      final r5xx = await loop5xx.run(systemPrompt: 'sys', history: const []);
+      expect(r5xx.finishReason, 'done');
+      expect(calls5xx, 2);
+
+      var calls404 = 0;
+      final provider404 = _ScriptedProvider((call) async* {
+        calls404 = call;
+        throw const ProviderException('model gone', 404);
+      });
+      final loop404 = AgentLoop(
+        provider: provider404,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+      );
+      final r404 = await loop404.run(systemPrompt: 'sys', history: const []);
+      expect(r404.finishReason, 'error');
+      expect(calls404, 1);
     });
   });
 }

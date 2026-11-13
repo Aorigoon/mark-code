@@ -22,7 +22,16 @@ enum ToolPermission {
 
 class ToolContext {
   /// Kaam ki directory — saare file paths isi ke andar hone chahiye.
+  ///
+  /// Mobile par ye HOST path hota hai (rootfs ki asal location), jab ke
+  /// model ko guest path nazar aata hai — farq [guestWorkspaceDir] se
+  /// tay hota hai.
   final String workspaceDir;
+
+  /// Guest (proot) me workspace ka path, jaise '/root/projects'. Mobile
+  /// par set hota hai; null ho to guest mapping band hai.
+  final String? guestWorkspaceDir;
+
   final CommandRunner runner;
 
   /// Har tool ki permission. Jo tool list me nahi, wo [allowed] hai.
@@ -31,10 +40,11 @@ class ToolContext {
   /// `ask` wale tools ke liye — true = user ne allow kiya.
   /// Null ho to `ask` ko deny samjha jata hai (safe default).
   final Future<bool> Function(Tool tool, Map<String, Object?> args)?
-      onAskPermission;
+  onAskPermission;
 
   const ToolContext({
     required this.workspaceDir,
+    this.guestWorkspaceDir,
     required this.runner,
     this.permissions = const {},
     this.onAskPermission,
@@ -49,26 +59,18 @@ class ToolResult {
   final String output;
   final String? error;
 
-  const ToolResult.ok(this.output)
-      : ok = true,
-        error = null;
-  const ToolResult.fail(this.error)
-      : ok = false,
-        output = '';
+  const ToolResult.ok(this.output) : ok = true, error = null;
+  const ToolResult.fail(this.error) : ok = false, output = '';
 
   /// Model ko wapas bhejne wala text.
-  String get asMessage =>
-      ok ? output : 'ERROR: $error';
+  String get asMessage => ok ? output : 'ERROR: $error';
 }
 
 abstract class Tool {
   ToolDefinition get definition;
   String get name => definition.name;
 
-  Future<ToolResult> execute(
-    Map<String, Object?> args,
-    ToolContext ctx,
-  );
+  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx);
 }
 
 /// Tool ka output kitna bada ho sakta hai (context bachane ke liye).

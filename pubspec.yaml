@@ -1,7 +1,7 @@
 name: termoox
 description: Mark Code - Linux terminal + own AI agent engine (Mark Engine) for Android
 publish_to: 'none'
-version: 1.43.2+140
+version: 1.43.3+141
 environment:
   sdk: '>=3.12.0 <4.0.0'
 dependencies:
@@ -13,6 +13,7 @@ dependencies:
   xterm: ^4.0.0
   flutter_pty: ^0.4.2
   path_provider: ^2.1.1
+  package_info_plus: ^10.2.2
   flutter_foreground_task: ^8.15.0
   # Agent layer (OpenCode client, chat UI, previews)
   http: ^1.6.0

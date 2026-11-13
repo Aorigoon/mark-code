@@ -140,6 +140,20 @@ CLI + MCP, beta) ke components Flutter me nahi chalte. Is liye:
   me na ho to catalog model prune ho jata hai (mare hue free models
   picker me nahi dikhte); (5) model-404 error par hint (doosra model
   chuno). Version 1.43.2+140. 45 engine tests.
+- [x] Phase 1.8 — Environment knowledge + stall recovery (2026-11-13):
+  (1) Settings footer ka hardcoded "Mark 1.42.1" khatam — ab
+  package_info_plus se asal version + build dikhta hai;
+  (2) file tools guest-absolute paths (/root/projects/...) samajhte
+  hain — ToolContext me guestWorkspaceDir, _resolve host path me
+  badalta hai (security check barkarar); contextFactory workspace
+  pehle se bana deta hai; (3) system prompt me ENVIRONMENT block —
+  proot Ubuntu on Android, no TTY, minimal rootfs (python/node/git/
+  curl nahi — which se check, apt-get -y se install), path rules;
+  run_command + file tools ki descriptions bhi update; (4) loop
+  stall/transient error (Timeout, 5xx, 429) par run nahi maarta —
+  aadha text + continue note ke saath dobara request karta hai
+  (max 3 recoveries, watchdog ka 150s intezar nahi); 404/auth
+  foran error. Version 1.43.3+141. 52 engine tests.
 - [ ] Phase 2 — Wiring: engine selector se app me Mark Engine on/off;
   proot command runner (mobile shell tools); native adapters: Anthropic,
   Gemini, Bedrock (SigV4), Azure, Vertex, Cloudflare x2, AISDK x7,

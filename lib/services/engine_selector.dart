@@ -244,8 +244,13 @@ class EngineSupervisor extends ChangeNotifier {
         contextFactory: (guestDir) async {
           final env = await BootstrapService.bootstrap();
           final hostDir = ProotRunner.hostPath(env, guestDir);
+          // Workspace pehle se bana do — warna list_files/read pehle hi
+          // call par "Directory nahi mili" deta hai aur model andaze
+          // lagata phirta hai.
+          await Directory(hostDir).create(recursive: true);
           return ToolContext(
             workspaceDir: hostDir,
+            guestWorkspaceDir: guestDir,
             runner: ProotCommandRunner(),
           );
         },

@@ -31,14 +31,30 @@ class Constitution {
 
   /// Lambi session / compaction ke baad dobara inject hone wala block.
   /// Chhota hai taake token zaya na hon, lekin tamam asool maujood hain.
-  static String get constitutionBlock => '''
+  static String get constitutionBlock =>
+      '''
 [CONSTITUTION — hamesha laagu, session ki lambai se farq nahi parta]
 ${coreRules.map((r) => '- $r').join('\n')}
+''';
+
+  /// Environment block — model ko batata hai wo kahan chal raha hai.
+  /// Is ke baghair model andaze par galat commands chalata hai (v8 se
+  /// pehle system prompt me environment ka zikr hi nahi tha — sirf
+  /// "You work in the project at ..." tha).
+  static String environmentBlock({required String workspaceDir}) =>
+      '''
+[ENVIRONMENT — tum kahan chal rahe ho]
+- Tum ek Android phone par proot Ubuntu ke andar chalte ho. Ye normal PC ya server nahi hai.
+- Terminal/TTY NAHI hai — koi command kabhi input nahi maang sakti. Interactive cheezein (vim, nano, ssh, prompt maangne wala koi bhi command) kabhi mat chalao. apt hamesha -y ke saath chalao.
+- Workspace (guest path): $workspaceDir. File tools (read/write/edit/list) me relative path (jaise lib/main.dart) ya $workspaceDir/... absolute path — dono chalte hain. run_command proot ke andar chalta hai, us me guest paths ($workspaceDir/...) istemal karo.
+- Rootfs MINIMAL hai: python3, node, npm, git, curl, wget, gcc pehle se INSTALLED NAHI hain. Koi tool istemal karne se pehle `which <tool>` se check karo; na ho to `apt-get update && apt-get install -y <package>` se install karo (phone online hai).
+- File tools aur run_command ek hi workspace dekhte hain — write_file se likhi file run_command se nazar aati hai, aur run_command se bani file read_file se parhi ja sakti hai.
 ''';
 
   /// Poora system prompt banata hai.
   static String buildSystemPrompt({
     required String agentIdentity,
+    String? environment,
     String? projectMemory,
     String? userPreferences,
     String? currentGoal,
@@ -47,6 +63,9 @@ ${coreRules.map((r) => '- $r').join('\n')}
     final b = StringBuffer();
     b.writeln(agentIdentity);
     b.writeln();
+    if (environment != null && environment.isNotEmpty) {
+      b.writeln(environment);
+    }
     b.writeln(constitutionBlock);
     if (currentGoal != null && currentGoal.isNotEmpty) {
       b.writeln('[CURRENT GOAL]');

@@ -89,6 +89,27 @@ class AgentResult {
 typedef CompactionHandler = Future<String> Function(List<ChatMessage> messages);
 
 class AgentLoop {
+  /// Stream stall / transient API error ke baad model ko dobara
+  /// koshish karne ka note — run marna nahi chahiye, continue karna hai.
+  static const continueNote =
+      '[System: pichla jawab beech me ruk gaya tha (provider stall / API error). '
+      'Wahi kaam jaari rakho — dobara shuru mat karo, jo keh chuke ho use '
+      'dohrao mat. Agar tool call adhoori reh gayi thi to use poora dobara bhejo.]';
+
+  /// Kitni baar stall se recover kar sakte hain (ek run me).
+  static const maxStallRecoveries = 3;
+
+  /// 5xx transient hain (dobara koshish faida de sakti hai); 404/401/402
+  /// permanent hain. 429 alag class hai (ProviderRateLimitException).
+  static bool isTransientProviderError(ProviderException e) {
+    final code = e.statusCode;
+    return code == 500 ||
+        code == 502 ||
+        code == 503 ||
+        code == 504 ||
+        code == 529;
+  }
+
   final ChatProvider provider;
   final String model;
   final List<Tool> tools;
@@ -130,8 +151,27 @@ class AgentLoop {
     var inTokens = 0;
     var outTokens = 0;
     var lastText = '';
+    var stallRecoveries = 0;
 
     void emit(AgentEvent e) => onEvent?.call(e);
+
+    // Stream stall ya transient API error ke baad run dobara shuru karo:
+    // aadha text history me daalo + "continue" kaho, agla step dobara
+    // request karega. Max 3 baar — us ke baad error. Delay max 10s
+    // (user stop ka asar zyada der tak ruka nahi rehta).
+    Future<bool> recoverFromStall(String partialText, Duration? wait) async {
+      if (stallRecoveries >= maxStallRecoveries) return false;
+      stallRecoveries++;
+      var delay = wait ?? const Duration(seconds: 2);
+      if (delay > const Duration(seconds: 10)) {
+        delay = const Duration(seconds: 10);
+      }
+      if (delay > Duration.zero) await Future.delayed(delay);
+      messages.add(ChatMessage.assistant(partialText));
+      messages.add(const ChatMessage(role: 'user', content: continueNote));
+      lastText = partialText;
+      return true;
+    }
 
     try {
       if (phases.phase == EnginePhase.idle) {
@@ -182,6 +222,7 @@ class AgentLoop {
 
       String text = '';
       final calls = <ToolCall>[];
+      var recovered = false;
       try {
         await for (final d in provider.chatStream(
           model: model,
@@ -198,15 +239,56 @@ class AgentLoop {
           if (d.toolCall != null) calls.add(d.toolCall!);
         }
       } on ProviderRateLimitException catch (e) {
-        emit(AgentErrorEvent('Rate limit: ${e.message}'));
-        return AgentResult(
-          text: lastText,
-          stepsUsed: steps,
-          toolCallsMade: callsMade,
-          finishReason: 'error',
-          estimatedInputTokens: inTokens,
-          estimatedOutputTokens: outTokens,
-        );
+        // 429 — thora ruk kar dobara koshish karo.
+        recovered = await recoverFromStall(text, e.retryAfter);
+        if (!recovered) {
+          emit(AgentErrorEvent('Rate limit: ${e.message}'));
+          return AgentResult(
+            text: lastText,
+            stepsUsed: steps,
+            toolCallsMade: callsMade,
+            finishReason: 'error',
+            estimatedInputTokens: inTokens,
+            estimatedOutputTokens: outTokens,
+          );
+        }
+      } on TimeoutException {
+        if (calls.isNotEmpty) {
+          // Complete tool calls aa chuki hain — unhe execute karo,
+          // stall nazar-andaaz.
+        } else {
+          recovered = await recoverFromStall(text, null);
+          if (!recovered) {
+            emit(
+              AgentErrorEvent(
+                'Stream stall — $maxStallRecoveries dobara koshish ke baad bhi jawab nahi aaya.',
+              ),
+            );
+            return AgentResult(
+              text: lastText,
+              stepsUsed: steps,
+              toolCallsMade: callsMade,
+              finishReason: 'error',
+              estimatedInputTokens: inTokens,
+              estimatedOutputTokens: outTokens,
+            );
+          }
+        }
+      } on ProviderException catch (e) {
+        if (isTransientProviderError(e)) {
+          recovered = await recoverFromStall(text, null);
+        }
+        if (!recovered) {
+          emit(AgentErrorEvent(e.toString()));
+          return AgentResult(
+            text: lastText,
+            stepsUsed: steps,
+            toolCallsMade: callsMade,
+            finishReason: 'error',
+            estimatedInputTokens: inTokens,
+            estimatedOutputTokens: outTokens,
+          );
+        }
       } catch (e) {
         emit(AgentErrorEvent(e.toString()));
         return AgentResult(
@@ -218,6 +300,9 @@ class AgentLoop {
           estimatedOutputTokens: outTokens,
         );
       }
+      // Stall se recover hue — agla step dobara request karega (watchdog
+      // ka 150s intezar nahi).
+      if (recovered) continue;
 
       inTokens += estimateTokens(
         requestMessages.map((m) => m.content ?? '').join(),

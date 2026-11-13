@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../media/media_generation_screen.dart';
 import '../tools/tools_screen.dart';
@@ -36,7 +37,8 @@ import 'providers/providers_screen.dart';
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
-  void _push(BuildContext context, Widget page) => Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+  void _push(BuildContext context, Widget page) =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => page));
 
   @override
   Widget build(BuildContext context) {
@@ -47,19 +49,51 @@ class SettingsScreen extends StatelessWidget {
         SettingsGroup(
           solid: true,
           children: [
-            SettingsRow(icon: Icons.person_outline_rounded, label: 'Profile', onTap: () => _push(context, const ProfileScreen())),
-            SettingsRow(icon: Icons.hub_outlined, label: 'Providers', onTap: () => _push(context, const ProvidersScreen())),
-            SettingsRow(icon: Icons.memory_rounded, label: 'Models', onTap: () => _push(context, const ModelsScreen())),
-            SettingsRow(icon: Icons.lock_outline_rounded, label: 'Secrets', onTap: () => _push(context, const SecretsScreen())),
-            SettingsRow(icon: Icons.account_circle_outlined, label: 'Accounts', onTap: () => _push(context, const ConnectorsScreen())),
+            SettingsRow(
+              icon: Icons.person_outline_rounded,
+              label: 'Profile',
+              onTap: () => _push(context, const ProfileScreen()),
+            ),
+            SettingsRow(
+              icon: Icons.hub_outlined,
+              label: 'Providers',
+              onTap: () => _push(context, const ProvidersScreen()),
+            ),
+            SettingsRow(
+              icon: Icons.memory_rounded,
+              label: 'Models',
+              onTap: () => _push(context, const ModelsScreen()),
+            ),
+            SettingsRow(
+              icon: Icons.lock_outline_rounded,
+              label: 'Secrets',
+              onTap: () => _push(context, const SecretsScreen()),
+            ),
+            SettingsRow(
+              icon: Icons.account_circle_outlined,
+              label: 'Accounts',
+              onTap: () => _push(context, const ConnectorsScreen()),
+            ),
           ],
         ),
         SettingsGroup(
           solid: true,
           children: [
-            SettingsRow(icon: Icons.smart_toy_outlined, label: 'Agents', onTap: () => _push(context, const AgentsScreen())),
-            SettingsRow(icon: Icons.auto_awesome_outlined, label: 'Skills', onTap: () => _push(context, const SkillsScreen())),
-            SettingsRow(icon: Icons.handyman_outlined, label: 'Tools', onTap: () => _push(context, const ToolsScreen())),
+            SettingsRow(
+              icon: Icons.smart_toy_outlined,
+              label: 'Agents',
+              onTap: () => _push(context, const AgentsScreen()),
+            ),
+            SettingsRow(
+              icon: Icons.auto_awesome_outlined,
+              label: 'Skills',
+              onTap: () => _push(context, const SkillsScreen()),
+            ),
+            SettingsRow(
+              icon: Icons.handyman_outlined,
+              label: 'Tools',
+              onTap: () => _push(context, const ToolsScreen()),
+            ),
             SettingsRow(
               icon: Icons.movie_filter_outlined,
               label: 'Media generation',
@@ -70,11 +104,31 @@ class SettingsScreen extends StatelessWidget {
         SettingsGroup(
           solid: true,
           children: [
-            SettingsRow(icon: Icons.account_tree_outlined, label: 'Automations', onTap: () => _push(context, const AutomationsScreen())),
-            SettingsRow(icon: Icons.schedule_rounded, label: 'Scheduled tasks', onTap: () => _push(context, const ScheduleScreen())),
-            SettingsRow(icon: Icons.alarm_rounded, label: 'Safety alarms', onTap: () => _push(context, const SafetyAlarmsScreen())),
-            SettingsRow(icon: Icons.dns_outlined, label: 'Servers', onTap: () => _push(context, const ServersScreen())),
-            SettingsRow(icon: Icons.psychology_outlined, label: 'Memory', onTap: () => _push(context, const MemoryScreen())),
+            SettingsRow(
+              icon: Icons.account_tree_outlined,
+              label: 'Automations',
+              onTap: () => _push(context, const AutomationsScreen()),
+            ),
+            SettingsRow(
+              icon: Icons.schedule_rounded,
+              label: 'Scheduled tasks',
+              onTap: () => _push(context, const ScheduleScreen()),
+            ),
+            SettingsRow(
+              icon: Icons.alarm_rounded,
+              label: 'Safety alarms',
+              onTap: () => _push(context, const SafetyAlarmsScreen()),
+            ),
+            SettingsRow(
+              icon: Icons.dns_outlined,
+              label: 'Servers',
+              onTap: () => _push(context, const ServersScreen()),
+            ),
+            SettingsRow(
+              icon: Icons.psychology_outlined,
+              label: 'Memory',
+              onTap: () => _push(context, const MemoryScreen()),
+            ),
           ],
         ),
         SettingsGroup(
@@ -103,7 +157,10 @@ class SettingsScreen extends StatelessWidget {
                   children: [
                     StatusDot(color: serverColor(server)),
                     const SizedBox(width: 6),
-                    Icon(Icons.chevron_right_rounded, color: AppColors.textTertiary),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppColors.textTertiary,
+                    ),
                   ],
                 ),
                 onTap: () => _push(context, const ServerScreen()),
@@ -122,13 +179,22 @@ class SettingsScreen extends StatelessWidget {
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(switch (mode) {
-                      ThemeMode.light => 'Light',
-                      ThemeMode.dark => 'Dark',
-                      _ => 'System',
-                    }, style: TextStyle(fontSize: 15, color: AppColors.textSecondary)),
+                    Text(
+                      switch (mode) {
+                        ThemeMode.light => 'Light',
+                        ThemeMode.dark => 'Dark',
+                        _ => 'System',
+                      },
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
                     const SizedBox(width: 4),
-                    Icon(Icons.chevron_right_rounded, color: AppColors.textTertiary),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppColors.textTertiary,
+                    ),
                   ],
                 ),
                 onTap: () => showAppearanceSheet(context),
@@ -152,11 +218,35 @@ class SettingsScreen extends StatelessWidget {
           ],
         ),
         const _SignOutButton(),
-        Center(
-          child: Text('Mark 1.42.1', style: TextStyle(fontSize: 12, color: AppColors.textTertiary)),
-        ),
+        const _VersionLabel(),
         const SizedBox(height: 12),
       ],
+    );
+  }
+}
+
+/// Settings ke neeche asal app version — pehle "Mark 1.42.1" hardcoded
+/// tha (purani mark-app se), is liye naya APK bhi purana version dikhata
+/// tha. Ab pubspec se aata hai, har release par khud update hota hai.
+class _VersionLabel extends StatelessWidget {
+  const _VersionLabel();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: FutureBuilder<PackageInfo>(
+        future: PackageInfo.fromPlatform(),
+        builder: (context, snap) {
+          final info = snap.data;
+          final label = info == null
+              ? 'Mark'
+              : 'Mark ${info.version} (${info.buildNumber})';
+          return Text(
+            label,
+            style: TextStyle(fontSize: 12, color: AppColors.textTertiary),
+          );
+        },
+      ),
     );
   }
 }
@@ -170,12 +260,20 @@ class _SignOutButton extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Sign out?'),
-        content: const Text('Your chats, projects and Linux files stay on this phone. Sign in again to keep using Mark.'),
+        content: const Text(
+          'Your chats, projects and Linux files stay on this phone. Sign in again to keep using Mark.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Sign out', style: TextStyle(color: AppColors.danger)),
+            child: const Text(
+              'Sign out',
+              style: TextStyle(color: AppColors.danger),
+            ),
           ),
         ],
       ),
@@ -198,7 +296,14 @@ class _SignOutButton extends StatelessWidget {
           children: [
             Icon(Icons.logout_rounded, size: 21, color: AppColors.textPrimary),
             const SizedBox(width: 10),
-            Text('Sign out', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: AppColors.textPrimary)),
+            Text(
+              'Sign out',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w500,
+                color: AppColors.textPrimary,
+              ),
+            ),
           ],
         ),
       ),
@@ -210,9 +315,15 @@ class _SignOutButton extends StatelessWidget {
 class ProfileAvatar extends StatelessWidget {
   final double size;
   final String name;
+
   /// Round everywhere; rounded square only on the Profile page.
   final bool square;
-  const ProfileAvatar({super.key, required this.size, required this.name, this.square = false});
+  const ProfileAvatar({
+    super.key,
+    required this.size,
+    required this.name,
+    this.square = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -229,7 +340,8 @@ class ProfileAvatar extends StatelessWidget {
               width: size,
               height: size,
               fit: BoxFit.cover,
-              cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).round(),
+              cacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
+                  .round(),
               gaplessPlayback: true,
             ),
           );
@@ -238,10 +350,17 @@ class ProfileAvatar extends StatelessWidget {
           width: size,
           height: size,
           alignment: Alignment.center,
-          decoration: BoxDecoration(borderRadius: radius, color: const Color(0xFF6A9F3A)),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            color: const Color(0xFF6A9F3A),
+          ),
           child: Text(
             initial,
-            style: TextStyle(fontSize: size * 0.42, fontWeight: FontWeight.w500, color: Colors.white),
+            style: TextStyle(
+              fontSize: size * 0.42,
+              fontWeight: FontWeight.w500,
+              color: Colors.white,
+            ),
           ),
         );
       },
@@ -260,7 +379,9 @@ Future<void> showAppearanceSheet(BuildContext context) => showMuiSheet<void>(
         leading: Icon(icon, size: 22, color: AppColors.textPrimary),
         title: label,
         selected: mode == m,
-        trailing: mode == m ? Icon(Icons.check_rounded, color: AppColors.textPrimary) : null,
+        trailing: mode == m
+            ? Icon(Icons.check_rounded, color: AppColors.textPrimary)
+            : null,
         onTap: () {
           ThemeController.instance.set(m);
           Navigator.pop(ctx);
@@ -276,7 +397,11 @@ Future<void> showAppearanceSheet(BuildContext context) => showMuiSheet<void>(
               const SheetLabel('Appearance'),
               SheetCard(
                 children: [
-                  row(ThemeMode.system, Icons.brightness_auto_outlined, 'System'),
+                  row(
+                    ThemeMode.system,
+                    Icons.brightness_auto_outlined,
+                    'System',
+                  ),
                   row(ThemeMode.light, Icons.light_mode_outlined, 'Light'),
                   row(ThemeMode.dark, Icons.dark_mode_outlined, 'Dark'),
                 ],

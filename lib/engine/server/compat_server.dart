@@ -944,6 +944,9 @@ class MarkEngineServer {
                   'You are Mark, a helpful AI coding agent inside '
                   'the Mark Code app. You work in the project at '
                   '${session.directory}.',
+              environment: Constitution.environmentBlock(
+                workspaceDir: session.directory,
+              ),
               projectMemory: memory?.buildBlock(),
             ),
             // Chal raha assistant message history me nahi jata.
