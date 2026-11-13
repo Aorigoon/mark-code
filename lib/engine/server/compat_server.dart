@@ -59,6 +59,11 @@ class MarkEngineServer {
   final EngineConfig config;
   final Future<String?> Function(String providerId) keyProvider;
 
+  /// PUT /auth/:id se aane wali key ko save karta hai. Production me
+  /// SecretStore se wired hota hai (Android Keystore-encrypted); null ho
+  /// to key sirf memory me rehti hai (tests ke liye).
+  final Future<void> Function(String providerId, String key)? keySaver;
+
   /// Async hai kyunki mobile par workspace (guest path) ko host path me
   /// badalne ke liye proot env chahiye jo bootstrap par milta hai.
   final Future<ToolContext> Function(String workspaceDir) contextFactory;
@@ -67,6 +72,9 @@ class MarkEngineServer {
   HttpServer? _server;
   final Map<String, EngineSession> _sessions = {};
   final List<StreamController<String>> _sseClients = [];
+
+  /// keySaver null ho to PUT /auth ki keys yahan rehti hain.
+  final Map<String, String> _memoryKeys = {};
   int _seq = 0;
 
   bool get isRunning => _server != null;
@@ -76,6 +84,7 @@ class MarkEngineServer {
     required this.config,
     required this.keyProvider,
     required this.contextFactory,
+    this.keySaver,
     this.memory,
   });
 
@@ -139,11 +148,13 @@ class MarkEngineServer {
         });
       }
       if (req.method == 'GET' && req.uri.path == '/provider') {
-        return await _json(res, {
-          'providers': ProviderCatalog.all
-              .map((p) => {'id': p.id, 'name': p.label})
-              .toList(),
-        });
+        return await _json(res, await _providerCatalogJson());
+      }
+      if (req.method == 'GET' && req.uri.path == '/config/providers') {
+        return await _json(res, await _providerCatalogJson());
+      }
+      if (segments.isNotEmpty && segments[0] == 'auth') {
+        return await _handleAuth(req, segments);
       }
       if (segments.isNotEmpty && segments[0] == 'session') {
         return await _handleSession(req, segments);
@@ -154,6 +165,82 @@ class MarkEngineServer {
       res.statusCode = 500;
       return await _json(res, {'error': e.toString()});
     }
+  }
+
+  /// GET /provider aur GET /config/providers ka jawab — OpenCode wali
+  /// shakal (`all`/`providers`, `default`, `connected`). `connected` me
+  /// wahi provider aate hain jin ki key save hai, taake Providers screen
+  /// "Connected" dikhaye aur MarkBrain wiring kaam kare.
+  Future<Map<String, Object?>> _providerCatalogJson() async {
+    final connected = <String>[];
+    final all = <Map<String, Object?>>[];
+    for (final p in ProviderCatalog.all) {
+      final key = await keyProvider(p.id);
+      if ((key != null && key.isNotEmpty) ||
+          _memoryKeys.containsKey(p.id)) {
+        connected.add(p.id);
+      }
+      all.add({
+        'id': p.id,
+        'name': p.label,
+        'env': ['${p.id.toUpperCase()}_API_KEY'],
+        // Models abhi catalog me nahi hain (Phase 2: provider API se).
+        'models': <String, Object?>{},
+      });
+    }
+    return {
+      'all': all,
+      'providers': all,
+      'default': <String, Object?>{},
+      'connected': connected,
+    };
+  }
+
+  Future<void> _handleAuth(HttpRequest req, List<String> segments) async {
+    final res = req.response;
+    // GET /auth — save ki hui keys ki list.
+    if (req.method == 'GET' && segments.length == 1) {
+      final list = <Map<String, Object?>>[];
+      for (final p in ProviderCatalog.all) {
+        final key = await keyProvider(p.id);
+        if ((key != null && key.isNotEmpty) ||
+            _memoryKeys.containsKey(p.id)) {
+          list.add({'type': 'api', 'providerID': p.id});
+        }
+      }
+      return _json(res, list);
+    }
+    if (segments.length < 2) {
+      res.statusCode = 404;
+      return _json(res, {'error': 'Provider id chahiye.'});
+    }
+    final providerId = segments[1];
+    // PUT /auth/:id — key save karo (BYOK). App ka Providers screen isi
+    // se key bhejta hai; is route ke baghair "Unknown route" 404 aata tha.
+    if (req.method == 'PUT' && segments.length == 2) {
+      final body = await _readJson(req);
+      final type = (body['type'] as String?) ?? 'api';
+      String key = '';
+      if (type == 'oauth') {
+        // OAuth: access token ho to wahi key hai, warna refresh token.
+        key = (body['access'] as String?) ?? '';
+        if (key.isEmpty) key = (body['refresh'] as String?) ?? '';
+      } else {
+        key = (body['key'] as String?) ?? '';
+      }
+      if (key.isEmpty) {
+        res.statusCode = 400;
+        return _json(res, {'error': 'Key khaali hai.'});
+      }
+      if (keySaver != null) {
+        await keySaver!(providerId, key);
+      } else {
+        _memoryKeys[providerId] = key;
+      }
+      return _json(res, {'type': type, 'providerID': providerId});
+    }
+    res.statusCode = 404;
+    return _json(res, {'error': 'Unknown auth route.'});
   }
 
   Future<void> _handleSse(HttpRequest req) async {

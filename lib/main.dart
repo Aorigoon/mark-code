@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'core/widgets/animated_mascot/companion.dart';
 import 'features/settings/providers/disabled_providers.dart';
 import 'package:flutter/foundation.dart';
@@ -35,6 +37,9 @@ void main() {
   DisabledProviders.load();
   EngineSupervisor.instance.load();
   runApp(const TermooxApp());
+  // Engine app khulte hi khud start ho (agar setting on hai) — chat
+  // kholne ya Retry dabanay ka intezar nahi karna parta.
+  unawaited(EngineSupervisor.instance.autoStartIfEnabled());
   // Share to Mui, notification/widget taps, completion notifications, scheduled alarms.
   AppHooks.start();
   // Safe copy of skills/agents in /storage/emulated/0/.Mark (when turned on).

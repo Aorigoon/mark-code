@@ -11,6 +11,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,6 +23,7 @@ import 'bootstrap_service.dart';
 import 'log_hub.dart';
 import 'opencode/opencode_client.dart';
 import 'opencode/opencode_server_manager.dart';
+import 'opencode/opencode_settings.dart';
 import 'proot_command_runner.dart';
 import 'proot_runner.dart';
 import 'secrets/secret_store.dart';
@@ -121,6 +123,19 @@ class EngineSupervisor extends ChangeNotifier {
     return _oc.start();
   }
 
+  /// App khulte hi engine khud start ho — "Start engine when Mark opens"
+  /// on ho (default on hai) aur baseUrl local default ho. main.dart se
+  /// fire-and-forget call hota hai; dobara call safe hai (start
+  /// idempotent hai, aur agent_controller ka auto-start backup rehta hai).
+  Future<void> autoStartIfEnabled() async {
+    await load();
+    final settings = OpenCodeSettings.instance;
+    await settings.load();
+    if (!settings.autoStart) return;
+    if (settings.baseUrl != OpenCodeClient.defaultBaseUrl) return;
+    await start();
+  }
+
   Future<void> stop() async {
     if (isMark) {
       await _markServer?.stop();
@@ -190,6 +205,17 @@ class EngineSupervisor extends ChangeNotifier {
   }
 
   Future<void> _startMarkInner() async {
+    // Pehle se chal raha ho to dobara start nahi karna — naya bind
+    // "Address already in use" (errno 98) par fail hota hai aur purana
+    // server orphan ho jata hai: UI error dikhata hai jab ke purana
+    // server 4096 par zinda rehta hai (yehi 01:19 wala bug tha).
+    if (_markServer?.isRunning == true) {
+      _setMark(ServerStatus.running);
+      return;
+    }
+    // Adhoora purana server ho to pehle band karo, phir naya banao.
+    await _markServer?.stop();
+    _markServer = null;
     _setMark(ServerStatus.preparing);
     try {
       final config = const EngineConfig(workspaceDir: '/root/projects');
@@ -199,6 +225,11 @@ class EngineSupervisor extends ChangeNotifier {
           await SecretStore.instance.load();
           return SecretStore.instance
               .valueOf('${providerId.toUpperCase()}_API_KEY');
+        },
+        keySaver: (providerId, key) async {
+          await SecretStore.instance.load();
+          await SecretStore.instance
+              .save('${providerId.toUpperCase()}_API_KEY', key);
         },
         contextFactory: (guestDir) async {
           final env = await BootstrapService.bootstrap();
@@ -213,6 +244,24 @@ class EngineSupervisor extends ChangeNotifier {
       await server.start(host: host, port: port);
       _markServer = server;
       _setMark(ServerStatus.running);
+      // Linux (proot + rootfs) pehle se warm kar lo, taake pehle prompt
+      // par wait na karna pare — bootstrap single-flight hai, is liye
+      // setup screen ya contextFactory se takraata nahi.
+      unawaited(BootstrapService.bootstrap().then((_) {}, onError: (_) {}));
+    } on SocketException catch (e) {
+      // Port pehle se kisi ke paas hai (purana Mark Engine, OpenCode, ya
+      // purani Mark app). Agar wo healthy Mark Engine hai to use apna lo,
+      // warna saaf error do — dobara start karne se kuch nahi hoga.
+      final version = await _healthClient.health().catchError((_) => null);
+      if (version != null && version.startsWith('mark-engine/')) {
+        _setMark(ServerStatus.running);
+        return;
+      }
+      _setMark(
+        ServerStatus.error,
+        error: 'Port 4096 pehle se kisi aur ke paas hai ($e). '
+            'Purani Mark app band karo ya phone restart karo, phir Retry dabao.',
+      );
     } catch (e) {
       _markServer = null;
       _setMark(ServerStatus.error, error: 'Mark Engine start nahi hua: $e');

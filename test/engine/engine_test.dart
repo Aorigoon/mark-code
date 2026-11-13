@@ -1,9 +1,14 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:termoox/engine/design/design_tokens.dart';
+import 'package:termoox/engine/engine_config.dart';
 import 'package:termoox/engine/loop/state_machine.dart' as sm;
 import 'package:termoox/engine/loop/tool_call_validator.dart';
 import 'package:termoox/engine/providers/openai_compatible.dart';
 import 'package:termoox/engine/providers/provider.dart';
+import 'package:termoox/engine/server/compat_server.dart';
 
 void main() {
   group('ToolCallValidator', () {
@@ -159,6 +164,78 @@ void main() {
       expect(t.promptBlock, contains('butter'));
       expect(t.promptBlock, contains('primary'));
       expect(t.promptBlock, contains('Spacing'));
+    });
+  });
+
+  group('MarkEngineServer auth', () {
+    test('PUT /auth key save karta hai, GET /provider connected dikhata hai',
+        () async {
+      final keys = <String, String>{};
+      final server = MarkEngineServer(
+        config: const EngineConfig(workspaceDir: '/tmp'),
+        keyProvider: (id) async => keys[id],
+        keySaver: (id, key) async {
+          keys[id] = key;
+        },
+        contextFactory: (_) => throw UnimplementedError(),
+      );
+      await server.start(port: 0);
+      try {
+        final base = 'http://127.0.0.1:${server.port}';
+        final client = HttpClient();
+        // Pehle connected khaali hona chahiye.
+        final pre = await client.getUrl(Uri.parse('$base/provider'));
+        final preRes = await pre.close();
+        expect(preRes.statusCode, 200);
+        final preBody = jsonDecode(
+            await preRes.transform(utf8.decoder).join()) as Map<String, dynamic>;
+        expect((preBody['connected'] as List).contains('openrouter'), isFalse);
+        // PUT key (Providers screen ka flow).
+        final putReq = await client.putUrl(Uri.parse('$base/auth/openrouter'));
+        putReq.headers.contentType = ContentType.json;
+        putReq.write(jsonEncode({'type': 'api', 'key': 'sk-test-123'}));
+        final putRes = await putReq.close();
+        expect(putRes.statusCode, 200);
+        await putRes.drain<void>();
+        // Ab connected me openrouter hona chahiye.
+        final getReq = await client.getUrl(Uri.parse('$base/provider'));
+        final getRes = await getReq.close();
+        final body = jsonDecode(await getRes.transform(utf8.decoder).join())
+            as Map<String, dynamic>;
+        expect((body['connected'] as List).contains('openrouter'), isTrue);
+        // GET /auth me bhi dikhna chahiye.
+        final authReq = await client.getUrl(Uri.parse('$base/auth'));
+        final authRes = await authReq.close();
+        expect(authRes.statusCode, 200);
+        final authBody =
+            jsonDecode(await authRes.transform(utf8.decoder).join()) as List;
+        expect(authBody.any((e) => e['providerID'] == 'openrouter'), isTrue);
+        client.close();
+      } finally {
+        await server.stop();
+      }
+    });
+
+    test('PUT /auth khaali key par 400 deta hai', () async {
+      final server = MarkEngineServer(
+        config: const EngineConfig(workspaceDir: '/tmp'),
+        keyProvider: (_) async => null,
+        contextFactory: (_) => throw UnimplementedError(),
+      );
+      await server.start(port: 0);
+      try {
+        final client = HttpClient();
+        final req = await client.putUrl(
+            Uri.parse('http://127.0.0.1:${server.port}/auth/groq'));
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode({'type': 'api', 'key': ''}));
+        final res = await req.close();
+        expect(res.statusCode, 400);
+        await res.drain<void>();
+        client.close();
+      } finally {
+        await server.stop();
+      }
     });
   });
 }
