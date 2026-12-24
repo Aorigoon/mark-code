@@ -629,7 +629,7 @@ class AgentLoop {
         if (!recovered) {
           emit(AgentErrorEvent('Rate limit: ${e.message}'));
           return AgentResult(
-            text: lastText,
+            text: lastText.isEmpty ? 'Rate limit: ${e.message}' : lastText,
             stepsUsed: steps,
             toolCallsMade: callsMade,
             finishReason: 'error',
@@ -650,7 +650,9 @@ class AgentLoop {
               ),
             );
             return AgentResult(
-              text: lastText,
+              text: lastText.isEmpty
+                  ? 'Stream stall — jawab nahi aaya.'
+                  : lastText,
               stepsUsed: steps,
               toolCallsMade: callsMade,
               finishReason: 'error',
@@ -684,7 +686,7 @@ class AgentLoop {
         if (!recovered) {
           emit(AgentErrorEvent(e.toString()));
           return AgentResult(
-            text: lastText,
+            text: lastText.isEmpty ? e.toString() : lastText,
             stepsUsed: steps,
             toolCallsMade: callsMade,
             finishReason: 'error',
@@ -699,7 +701,7 @@ class AgentLoop {
         if (!recovered) {
           emit(AgentErrorEvent(e.toString()));
           return AgentResult(
-            text: lastText,
+            text: lastText.isEmpty ? e.toString() : lastText,
             stepsUsed: steps,
             toolCallsMade: callsMade,
             finishReason: 'error',

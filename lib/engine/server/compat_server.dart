@@ -273,6 +273,9 @@ class MarkEngineServer {
   /// (live /models + fallback). Tests fake dete hain.
   final ModelFetcher? modelFetcher;
 
+  /// OpenRouter key validator (test seam — default asal /auth/key jaanch).
+  final Future<String?> Function(String key)? openRouterKeyValidator;
+
   /// Models.dev catalog (OpenCode ka asal source) — 239 providers ke
   /// models ek hi fetch se. Tests apna catalog de sakte hain.
   final ModelsDevCatalog modelsDevCatalog;
@@ -378,6 +381,7 @@ class MarkEngineServer {
     this.keySaver,
     this.memory,
     this.modelFetcher,
+    this.openRouterKeyValidator,
     ModelsDevCatalog? modelsDevCatalog,
     this.sessionsFile,
     this.customProvidersPath,
@@ -812,9 +816,22 @@ class MarkEngineServer {
       } else {
         key = (body['key'] as String?) ?? '';
       }
+      key = key.trim();
       if (key.isEmpty) {
         res.statusCode = 400;
         return _json(res, {'error': 'Key khaali hai.'});
+      }
+      // OpenRouter ki key save se pehle check karo: /models baghair key
+      // ke bhi 200 deta hai, is liye model list key valid honay ka saboot
+      // nahi thi — adhoori key save ho kar har prompt par 401 deti thi.
+      // /auth/key asal jaanch hai. Network fail ho to save rokna nahi
+      // (offline ho sakta hai), sirf pakka 401/403 par reject.
+      if (providerId == 'openrouter' && type == 'api') {
+        final verdict = await (openRouterKeyValidator ?? _validateOpenRouterKey)(key);
+        if (verdict != null) {
+          res.statusCode = 400;
+          return _json(res, {'error': verdict, 'message': verdict});
+        }
       }
       if (keySaver != null) {
         await keySaver!(providerId, key);
@@ -827,6 +844,30 @@ class MarkEngineServer {
     }
     res.statusCode = 404;
     return _json(res, {'error': 'Unknown auth route.'});
+  }
+
+  /// OpenRouter key ki asal jaanch — reject ho to wajah, warna null
+  /// (valid ya network ki wajah se jaanch na ho saki).
+  static Future<String?> _validateOpenRouterKey(String key) async {
+    final client = HttpClient();
+    try {
+      final req = await client
+          .getUrl(Uri.parse('https://openrouter.ai/api/v1/auth/key'))
+          .timeout(const Duration(seconds: 10));
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      await resp.drain<void>();
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        return 'OpenRouter ne key reject ki (${resp.statusCode}) — key '
+            'adhoori ya ghalat hai. Poori key dobara copy karke lagao. '
+            'Key save nahi hui.';
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   Future<void> _handleSse(HttpRequest req) async {

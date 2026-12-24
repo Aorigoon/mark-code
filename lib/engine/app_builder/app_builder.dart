@@ -139,13 +139,24 @@ class AppBuilder {
         ],
         temperature: 0.3,
       ).timeout(
-        const Duration(seconds: 45),
+        const Duration(seconds: 120),
         onTimeout: () => throw TimeoutException(
-          'Brief call par 45 second me jawab nahi aaya '
+          'Brief call par 120 second me jawab nahi aaya '
           '(model: ${config.smallModel ?? config.model}).',
         ),
       );
       brief = DesignBrief.fromJson(_extractJson(briefCompletion.text));
+    } on ProviderAuthException catch (e) {
+      // Key reject = build bhi wohi key se fail hogi. Default brief ka
+      // jhoot aur doosri call dono band — ek saaf error, build ruk gayi.
+      return AppBuildResult(
+        success: false,
+        summary:
+            'Provider key reject hui — build shuru nahi hui. $e\n'
+            'Settings > Providers me sahi (poori) key lagao, phir '
+            'prompt dobara bhejo.',
+        stepsUsed: 0,
+      );
     } catch (e) {
       // Khamoshi nahi: wajah UI par dikhao, phir default brief se aage.
       onEvent?.call(
@@ -216,7 +227,8 @@ class AppBuilder {
       return AppBuildResult(
         success: false,
         brief: brief,
-        summary: 'Build me error: ${buildResult.text}',
+        summary:
+            'Build me error: ${buildResult.text.trim().isEmpty ? 'provider se jawab nahi aaya.' : buildResult.text}',
         stepsUsed: totalSteps,
       );
     }

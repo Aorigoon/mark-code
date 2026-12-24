@@ -247,6 +247,7 @@ void main() {
           modelsDevCatalog: emptyCatalog(),
           // Network par nahi jana — is test me models se matlab nahi.
           modelFetcher: (_, {apiKey}) async => <String, Object?>{},
+          openRouterKeyValidator: (_) async => null,
         );
         await server.start(port: 0);
         try {
@@ -413,6 +414,7 @@ void main() {
         },
         contextFactory: (_) => throw UnimplementedError(),
         modelsDevCatalog: emptyCatalog(),
+        openRouterKeyValidator: (_) async => null,
         modelFetcher: (info, {apiKey}) async {
           calls++;
           return {
@@ -1581,6 +1583,26 @@ void main() {
       final r404 = await loop404.run(systemPrompt: 'sys', history: const []);
       expect(r404.finishReason, 'error');
       expect(calls404, 1);
+    });
+
+    test('401 key reject: ek hi call, error text khaali nahi', () async {
+      var calls = 0;
+      final provider = _ScriptedProvider((call) async* {
+        calls = call;
+        throw const ProviderAuthException(
+          'Key reject hui (openrouter, 401). User not found.',
+        );
+      });
+      final loop = AgentLoop(
+        provider: provider,
+        model: 'm',
+        tools: const [],
+        toolContext: testCtx(),
+      );
+      final r = await loop.run(systemPrompt: 'sys', history: const []);
+      expect(r.finishReason, 'error');
+      expect(calls, 1);
+      expect(r.text, contains('Key reject hui'));
     });
   });
 
@@ -3279,6 +3301,7 @@ void main() {
           contextFactory: (_) => throw UnimplementedError(),
           modelsDevCatalog: emptyCatalog(),
           modelFetcher: (_, {apiKey}) async => <String, Object?>{},
+          openRouterKeyValidator: (_) async => null,
           mcpConfigPath: configPath,
         );
         await server.start(port: 0);
@@ -3568,6 +3591,7 @@ mode: all
           contextFactory: (_) => throw UnimplementedError(),
           modelsDevCatalog: emptyCatalog(),
           modelFetcher: (_, {apiKey}) async => <String, Object?>{},
+          openRouterKeyValidator: (_) async => null,
           agentsDir: dir.path,
         );
         await server.start(port: 0);

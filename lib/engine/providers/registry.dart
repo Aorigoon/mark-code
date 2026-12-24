@@ -2083,7 +2083,7 @@ class ProviderRegistry {
       throw ProviderException('Unknown provider: $providerId');
     }
     if (providerId == 'openrouter') {
-      return OpenRouterProvider(apiKey: apiKey);
+      return OpenRouterProvider(apiKey: apiKey.trim());
     }
     if (baseUrlOverride == null && info.hasTemplateBaseUrl) {
       throw ProviderException(
@@ -2102,7 +2102,7 @@ class ProviderRegistry {
       id: info.id,
       label: info.label,
       baseUrl: baseUrlOverride ?? info.baseUrl,
-      apiKey: apiKey,
+      apiKey: apiKey.trim(),
     );
   }
 
