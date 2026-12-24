@@ -104,9 +104,7 @@ Set<String>? _parsePermission(String frontmatter) {
       continue;
     }
     if (inPerm) {
-      final m = RegExp(
-        r'^\s+([^:\s]+):\s*(allow|deny)\s*$',
-      ).firstMatch(line);
+      final m = RegExp(r'^\s+([^:\s]+):\s*(allow|deny)\s*$').firstMatch(line);
       if (m == null) {
         // Indent khatam — permission block khatam.
         if (line.trim().isNotEmpty && !line.startsWith(' ')) {
@@ -114,10 +112,7 @@ Set<String>? _parsePermission(String frontmatter) {
         }
         continue;
       }
-      final key = m
-          .group(1)!
-          .replaceAll('"', '')
-          .replaceAll("'", '');
+      final key = m.group(1)!.replaceAll('"', '').replaceAll("'", '');
       final rule = m.group(2)!;
       if (key == '*') {
         defaultRule = rule;
@@ -202,9 +197,9 @@ String? _fm(String frontmatter, String key) {
 
 /// Ek agent file parse karo. Null = file kharab ya khaali body.
 AgentDef? parseAgentFile(String fileName, String text) {
-  final m = RegExp(r'^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$').firstMatch(
-    text,
-  );
+  final m = RegExp(
+    r'^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$',
+  ).firstMatch(text);
   if (m == null) return null;
   final fm = m.group(1)!;
   var body = m.group(2)!.trim();

@@ -20,10 +20,15 @@ import '../app_builder/app_builder.dart';
 import '../engine_config.dart';
 import '../loop/agent_loop.dart';
 import '../loop/strict_rules.dart';
+import '../mcp/mcp_client.dart';
+import '../mcp/mcp_oauth.dart';
+import '../mcp/mcp_stdio.dart';
 import '../mcp/mcp_tools.dart';
 import '../memory/engine_memory.dart';
 import '../modes/agent_loader.dart';
+import '../loop/tool_hooks.dart';
 import '../modes/mode_config.dart';
+import '../plugins/plugin_loader.dart';
 import '../skills/skill_loader.dart';
 import '../providers/custom_providers.dart';
 import '../providers/model_listing.dart';
@@ -31,8 +36,31 @@ import '../providers/models_dev.dart';
 import '../providers/provider.dart';
 import '../providers/registry.dart';
 import '../tools/builtin_tools.dart';
+import '../tools/lsp_tool.dart';
 import '../tools/tool.dart';
+import '../verify/verify_loop.dart';
 import 'session_persistence.dart';
+
+/// Project ki AGENTS.md (ho to) — model ki hidayat ke liye.
+/// Workspace root ki file parhti hai, 8000 chars par kaat deti hai,
+/// khaali/na-maujood ho to null. Top-level hai taake test ho sake.
+Future<String?> readProjectInstructions(String hostDir) async {
+  try {
+    final file = File('$hostDir/AGENTS.md');
+    if (!await file.exists()) return null;
+    final text = await file.readAsString();
+    if (text.trim().isEmpty) return null;
+    if (text.length <= 8000) return text;
+    // Kaatna chup-chaap nahi — model ko pata ho ke baaqi hidayat
+    // parhi hi nahi gayi (kul lambai phir bhi 8000 hi rehti hai).
+    const marker =
+        '\n[AGENTS.md yahan 8000 chars par kaati gayi — is ke baad '
+        'ki hidayat parhi nahi gayi]';
+    return '${text.substring(0, 8000 - marker.length)}$marker';
+  } catch (_) {
+    return null;
+  }
+}
 
 /// Server ki taraf se rakha hua ek message — history endpoint
 /// (`GET /session/:id/message` → `{info, parts}` entries) aur loop ki
@@ -265,6 +293,33 @@ class MarkEngineServer {
   /// Production me `<proot-root>/.config/opencode/agents`.
   final String? agentsDir;
 
+  /// User ke shell hooks ki file (workspace se bahar, trusted).
+  /// Null = hooks band. Production me
+  /// `<proot-root>/.config/opencode/hooks.json`.
+  final String? hooksFile;
+
+  /// Plugins ki directory (`<name>/plugin.json` wale folder).
+  /// Null = plugins band.
+  final String? pluginsDir;
+
+  /// MCP secret references resolve/save karne ke callbacks (app layer
+  /// SecretStore deti hai). Null hon to sirf process env chalta hai
+  /// aur plaintext migration nahi hoti.
+  final SecretResolver? mcpSecretResolver;
+  final SecretSaver? mcpSecretSaver;
+
+  /// Local (stdio) MCP servers ka process starter — phone par proot.
+  /// Null ho to seedha OS process (desktop/tests).
+  final McpProcessStarter? mcpProcessStarter;
+
+  /// MCP OAuth authorize URL browser me kholna (url_launcher).
+  /// Null ho to OAuth servers needs_auth me rehte hain.
+  final McpOpenBrowser? mcpOpenBrowser;
+
+  /// MCP OAuth tokens ka secure store (server naam → JSON).
+  final Future<String?> Function(String server)? mcpOAuthTokenLoad;
+  final Future<void> Function(String server, String? json)? mcpOAuthTokenSave;
+
   McpManager? _mcp;
 
   /// Ek run ki zyada se zyada muddat — is ke baad run zabardasti khatam
@@ -304,6 +359,15 @@ class MarkEngineServer {
   final Set<String> _busySessions = {};
   int _seq = 0;
 
+  /// Approval ka intezar karti permission requests (id → completer).
+  /// Khatarnak command par loop yahan rukta hai, UI card se jawab
+  /// aata hai (POST /session/:id/permissions/:pid).
+  final Map<String, ({Completer<bool> completer, String command})>
+  _pendingPermissions = {};
+
+  /// "Always" approve ki gayi exact commands — dobara nahi poochhte.
+  final Set<String> _alwaysApproved = {};
+
   bool get isRunning => _server != null;
   int get port => _server?.port ?? defaultPort;
 
@@ -319,6 +383,14 @@ class MarkEngineServer {
     this.customProvidersPath,
     this.mcpConfigPath,
     this.agentsDir,
+    this.hooksFile,
+    this.pluginsDir,
+    this.mcpSecretResolver,
+    this.mcpSecretSaver,
+    this.mcpProcessStarter,
+    this.mcpOpenBrowser,
+    this.mcpOAuthTokenLoad,
+    this.mcpOAuthTokenSave,
     this.runTimeout = const Duration(minutes: 15),
   }) : modelsDevCatalog = modelsDevCatalog ?? ModelsDevCatalog();
 
@@ -345,7 +417,15 @@ class MarkEngineServer {
     }
     // MCP background me connect hota hai — slow server start na roke.
     if (mcpConfigPath != null) {
-      _mcp = McpManager(mcpConfigPath!);
+      _mcp = McpManager(
+        mcpConfigPath!,
+        secretResolver: mcpSecretResolver,
+        secretSaver: mcpSecretSaver,
+        processStarter: mcpProcessStarter,
+        openBrowser: mcpOpenBrowser,
+        oauthTokenLoad: mcpOAuthTokenLoad,
+        oauthTokenSave: mcpOAuthTokenSave,
+      );
       unawaited(_mcp!.reload().then((_) {}, onError: (_) {}));
     }
     _server = await HttpServer.bind(host, port);
@@ -377,6 +457,7 @@ class MarkEngineServer {
     _server = null;
     _mcp?.close();
     _mcp = null;
+    await LspTool.closeAll();
   }
 
   String _nextId(String prefix) =>
@@ -445,12 +526,7 @@ class MarkEngineServer {
       if (req.method == 'GET' && req.uri.path == '/agent') {
         final agents = <Map<String, Object?>>[
           for (final a in ModeConfig.builtInAgents)
-            {
-              'name': a.$1,
-              'description': a.$2,
-              'mode': a.$3,
-              'builtIn': true,
-            },
+            {'name': a.$1, 'description': a.$2, 'mode': a.$3, 'builtIn': true},
           for (final a in CustomAgents.all) a.toJson(),
         ];
         return await _json(res, agents);
@@ -477,10 +553,7 @@ class MarkEngineServer {
           res.statusCode = 400;
           return await _json(res, {'error': 'name + config chahiye.'});
         }
-        final result = await mcp.addLive(
-          name,
-          config.cast<String, Object?>(),
-        );
+        final result = await mcp.addLive(name, config.cast<String, Object?>());
         return await _json(res, result);
       }
       // POST /mcp/:name/disconnect — live server band karo.
@@ -494,6 +567,31 @@ class MarkEngineServer {
           return await _json(res, {'error': 'Server nahi mila.'});
         }
         return await _json(res, {'ok': true});
+      }
+      // POST /mcp/:name/auth — OAuth login (browser khulta hai),
+      // phir server reconnect hota hai. Jawab status map hai.
+      if (req.method == 'POST' &&
+          segments.length == 3 &&
+          segments[0] == 'mcp' &&
+          segments[2] == 'auth') {
+        final mcp = _mcp;
+        if (mcp == null) {
+          res.statusCode = 400;
+          return await _json(res, {'error': 'MCP configured nahi hai.'});
+        }
+        return await _json(res, await mcp.auth(segments[1]));
+      }
+      // DELETE /mcp/:name/auth — OAuth tokens mitao.
+      if (req.method == 'DELETE' &&
+          segments.length == 3 &&
+          segments[0] == 'mcp' &&
+          segments[2] == 'auth') {
+        final mcp = _mcp;
+        if (mcp == null) {
+          res.statusCode = 400;
+          return await _json(res, {'error': 'MCP configured nahi hai.'});
+        }
+        return await _json(res, await mcp.removeAuth(segments[1]));
       }
       // POST /instance/dispose — OpenCode ka reload endpoint: ChatBridge
       // is se engine reload karwata hai (reload-engine flag ke baad).
@@ -545,9 +643,7 @@ class MarkEngineServer {
     final catalog = modelsDevCatalog.current;
     // 239 providers ki keys parallel parho — sequential parhna slow hai.
     final allInfos = [...ProviderCatalog.all, ...CustomProviders.all];
-    final keys = await Future.wait(
-      allInfos.map((p) => keyProvider(p.id)),
-    );
+    final keys = await Future.wait(allInfos.map((p) => keyProvider(p.id)));
     final connected = <String>[];
     final entries = <({ProviderInfo info, String? key, bool isConnected})>[];
     for (var i = 0; i < allInfos.length; i++) {
@@ -570,8 +666,7 @@ class MarkEngineServer {
         final base = stored.isEmpty
             ? catalog[e.info.id] ?? {}
             : {
-                for (final id in stored)
-                  id: {'id': id, 'name': id},
+                for (final id in stored) id: {'id': id, 'name': id},
               };
         return _modelsFor(e.info, e.key, true, base);
       }),
@@ -847,6 +942,27 @@ class MarkEngineServer {
       _emit('session.idle', {'sessionID': session.id});
       return _json(res, {});
     }
+    // POST /session/:id/permissions/:pid — approval card ka jawab
+    // (once/always/reject). Loop isi par ruka hota hai.
+    if (req.method == 'POST' &&
+        segments.length == 4 &&
+        segments[2] == 'permissions') {
+      final body = await _readJson(req);
+      final response = body['response']?.toString() ?? 'reject';
+      final pending = _pendingPermissions.remove(segments[3]);
+      if (pending != null && !pending.completer.isCompleted) {
+        if (response == 'always' && pending.command.isNotEmpty) {
+          _alwaysApproved.add(pending.command);
+        }
+        pending.completer.complete(response == 'once' || response == 'always');
+      }
+      _emit('permission.replied', {
+        'sessionID': session.id,
+        'permissionID': segments[3],
+        'response': response,
+      });
+      return _json(res, {'ok': true});
+    }
     // POST /session/:id/prompt_async — turant jawab, kaam background me.
     if (req.method == 'POST' &&
         segments.length == 3 &&
@@ -893,11 +1009,7 @@ class MarkEngineServer {
       // Background run — response turant. Client mode ka agent naam
       // bhejta hai (chat/search/plan/... ya null = auto).
       unawaited(
-        _runPrompt(
-          session,
-          selection,
-          agent: (body['agent'] as String?),
-        ),
+        _runPrompt(session, selection, agent: (body['agent'] as String?)),
       );
       res.statusCode = 201;
       return _json(res, userMsg.infoJson(session.id));
@@ -913,6 +1025,22 @@ class MarkEngineServer {
   ({String providerId, String modelId}) _parseModelSelection(
     Map<String, Object?> body,
   ) {
+    // Agent ne select_model se agla model chuna ho to wo chalao,
+    // ek dafa use karke file delete kar do.
+    try {
+      final f = File('${config.workspaceDir}/.mark/selected-model.json');
+      if (f.existsSync()) {
+        final j = jsonDecode(f.readAsStringSync());
+        f.deleteSync();
+        if (j is Map) {
+          final pid = j['providerID'] as String?;
+          final mid = j['modelID'] as String?;
+          if (pid != null && pid.isNotEmpty && mid != null && mid.isNotEmpty) {
+            return (providerId: pid, modelId: mid);
+          }
+        }
+      }
+    } catch (_) {}
     final raw = body['model'];
     if (raw is Map) {
       final pid = raw['providerID'] as String?;
@@ -954,17 +1082,14 @@ class MarkEngineServer {
     );
   }
 
-  /// Project ki AGENTS.md (ho to) — model ki hidayat ke liye.
-  Future<String?> _readProjectInstructions(String hostDir) async {
-    try {
-      final file = File('$hostDir/AGENTS.md');
-      if (!await file.exists()) return null;
-      final text = await file.readAsString();
-      if (text.trim().isEmpty) return null;
-      return text.length > 8000 ? text.substring(0, 8000) : text;
-    } catch (_) {
-      return null;
-    }
+  /// Provider ki key — pehle asal store ([keyProvider]), warna PUT /auth
+  /// se memory me save hui key. Pehle run sirf [keyProvider] dekhta tha,
+  /// is liye keySaver null (memory mode) me save ki hui key run me
+  /// "API key nahi mili" deti thi (physical test, 2026-12-24).
+  Future<String?> _keyFor(String providerId) async {
+    final key = await keyProvider(providerId);
+    if (key != null && key.isNotEmpty) return key;
+    return _memoryKeys[providerId];
   }
 
   /// Kya user app/website banana chahta hai? (AppBuilder routing)
@@ -1008,10 +1133,7 @@ class MarkEngineServer {
   /// "continue", "live link do", "preview dikhao"? Aise turn bhi
   /// AppBuilder se guzarte hain (verify ke saath), warna model text
   /// likh kar ruk jata hai aur app adhoori reh jati hai.
-  static bool isAppBuildContinuation(
-    List<ChatMessage> history,
-    String text,
-  ) {
+  static bool isAppBuildContinuation(List<ChatMessage> history, String text) {
     final t = text.toLowerCase();
     final isContinuation =
         t.contains('continue') ||
@@ -1145,7 +1267,7 @@ class MarkEngineServer {
     try {
       // User ne picker me jo provider/model chuna, wahi chalta hai —
       // pehle hamesha config ka default (openrouter) chalta tha.
-      final apiKey = await keyProvider(selection.providerId);
+      final apiKey = await _keyFor(selection.providerId);
       if (apiKey == null || apiKey.isEmpty) {
         emitError(
           'MissingApiKey',
@@ -1166,28 +1288,76 @@ class MarkEngineServer {
       }
       handle.provider = provider;
       // Bootstrap bhi atak sakta hai (proot) — is ka bhi waqt muqarrar hai.
-      final ctx = (await contextFactory(session.directory).timeout(
-        runTimeout,
-        onTimeout: () => throw TimeoutException(
-          'Workspace tayyar nahi hua — ${_timeoutLabel()} se zyada lag gaya.',
-        ),
-      )).copyWith(sessionId: session.id);
-      // Skills (SKILL.md list) — system prompt me jayengi.
-      var skillsSection = '';
-      final bridgeDir = ctx.bridgeDir;
-      if (bridgeDir != null && bridgeDir.isNotEmpty) {
-        try {
-          final skills = await loadSkills(
-            '${prootRootFromBridge(bridgeDir)}/.config/opencode/skills',
+      final ctx =
+          (await contextFactory(session.directory).timeout(
+            runTimeout,
+            onTimeout: () => throw TimeoutException(
+              'Workspace tayyar nahi hua — ${_timeoutLabel()} se zyada lag gaya.',
+            ),
+          )).copyWith(
+            sessionId: session.id,
+            // Khatarnak command/tool par approval card — loop yahan
+            // rukta hai jab tak user once/always/reject na kare.
+            // 10 minute jawab na aaye to reject (run latka nahi rehta).
+            onAskPermission: (tool, args) async {
+              final command = args['command']?.toString() ?? '';
+              if (command.isNotEmpty && _alwaysApproved.contains(command)) {
+                return true;
+              }
+              final id = _nextId('per');
+              final completer = Completer<bool>();
+              _pendingPermissions[id] = (
+                completer: completer,
+                command: command,
+              );
+              _emit('permission.updated', {
+                'id': id,
+                'type': tool.name,
+                'sessionID': session.id,
+                'title': 'Permission needed: ${tool.name}',
+                'pattern': command.isNotEmpty ? command : tool.name,
+              });
+              final approved = await completer.future.timeout(
+                const Duration(minutes: 10),
+                onTimeout: () => false,
+              );
+              _pendingPermissions.remove(id);
+              return approved;
+            },
           );
-          skillsSection = skillsPromptSection(skills);
-        } catch (_) {}
-      }
+      // Skills (SKILL.md list) — system prompt me jayengi.
+      // Plugins ke skills bhi judte hain (user ki skill jeetti hai).
+      var skillsSection = '';
+      var runHooks = ToolHooks.none;
+      try {
+        final plugins = pluginsDir == null
+            ? const <PluginInfo>[]
+            : await loadPlugins(pluginsDir!);
+        final skills = <SkillInfo>[];
+        final bridgeDir = ctx.bridgeDir;
+        if (bridgeDir != null && bridgeDir.isNotEmpty) {
+          skills.addAll(
+            await loadSkills(
+              '${prootRootFromBridge(bridgeDir)}/.config/opencode/skills',
+            ),
+          );
+        }
+        final seen = skills.map((s) => s.name.toLowerCase()).toSet();
+        for (final skill in await pluginSkills(plugins)) {
+          if (seen.add(skill.name.toLowerCase())) skills.add(skill);
+        }
+        skillsSection = skillsPromptSection(skills);
+        // Hooks: user ki hooks.json + plugins ke hooks.
+        if (hooksFile != null) {
+          runHooks = runHooks + await loadShellHooks(hooksFile!, ctx.runner);
+        }
+        runHooks = runHooks + await pluginHooks(plugins, ctx.runner);
+      } catch (_) {}
       // Run ke tools: built-in + MCP, mode se filter.
-      final runTools = mode.filter<Tool>(
-        [...defaultTools(), ...?_mcp?.tools],
-        (t) => t.definition.name,
-      );
+      final runTools = mode.filter<Tool>([
+        ...defaultTools(),
+        ...?_mcp?.tools,
+      ], (t) => t.definition.name);
       final buf = StringBuffer();
       String? loopError;
       // Tool result event me call id nahi hoti, is liye naam se map karo.
@@ -1207,86 +1377,83 @@ class MarkEngineServer {
       }
 
       void handleEvent(AgentEvent event) {
-              if (stopped || handle.cancelled) return;
-              if (event is AgentTextRollbackEvent) {
-                // Stall recovery: is step ka aadha text/reasoning UI se
-                // hata do (dobara koshish shuru se likhegi) — warna
-                // kamzor model wahi baat dohra deta hai.
-                final full = buf.toString();
-                final keep = (full.length - event.chars).clamp(0, full.length);
-                buf
-                  ..clear()
-                  ..write(full.substring(0, keep));
-                assistantMsg.content = buf.toString();
-                emitTextPart(buf.toString());
-                final fullReasoning = reasoningBuf.toString();
-                final keepReasoning =
-                    (fullReasoning.length - event.reasoningChars).clamp(
-                      0,
-                      fullReasoning.length,
-                    );
-                reasoningBuf
-                  ..clear()
-                  ..write(fullReasoning.substring(0, keepReasoning));
-                emitReasoningPart();
-              } else if (event is AgentTextEvent) {
-                buf.write(event.text);
-                assistantMsg.content = buf.toString();
-                emitTextPart(buf.toString());
-              } else if (event is AgentReasoningEvent) {
-                reasoningBuf.write(event.text);
-                emitReasoningPart();
-              } else if (event is AgentToolCallEvent) {
-                final tpId = _nextId('prt');
-                final input = _safeJsonArgs(event.call.argumentsJson);
-                toolParts[event.call.id] = {
-                  'id': tpId,
-                  'callID': event.call.id,
-                  'tool': event.call.name,
-                  'input': input,
-                };
-                _emit('message.part.updated', {
-                  'part': {
-                    'id': tpId,
-                    'sessionID': session.id,
-                    'messageID': assistantMsg.id,
-                    'type': 'tool',
-                    'tool': event.call.name,
-                    'callID': event.call.id,
-                    'state': {'status': 'running', 'input': input},
-                  },
-                });
-              } else if (event is AgentToolResultEvent) {
-                // Call id se map karo — parallel calls (do task) me naam
-                // ek jaisa hota hai. Purane events (callId null) ke liye
-                // naam se fallback.
-                final prev = event.callId != null
-                    ? toolParts[event.callId]
-                    : toolParts.values.firstWhere(
-                        (p) => p['tool'] == event.toolName,
-                        orElse: () => {},
-                      );
-                if (prev != null && prev.isNotEmpty) {
-                  _emit('message.part.updated', {
-                    'part': {
-                      'id': prev['id'],
-                      'sessionID': session.id,
-                      'messageID': assistantMsg.id,
-                      'type': 'tool',
-                      'tool': event.toolName,
-                      'callID': prev['callID'],
-                      'state': {
-                        'status': event.ok ? 'completed' : 'error',
-                        'input': prev['input'],
-                        if (event.ok) 'output': event.output,
-                        if (!event.ok) 'error': event.output,
-                      },
-                    },
-                  });
-                }
-              } else if (event is AgentErrorEvent) {
-                loopError = event.message;
-              }
+        if (stopped || handle.cancelled) return;
+        if (event is AgentTextRollbackEvent) {
+          // Stall recovery: is step ka aadha text/reasoning UI se
+          // hata do (dobara koshish shuru se likhegi) — warna
+          // kamzor model wahi baat dohra deta hai.
+          final full = buf.toString();
+          final keep = (full.length - event.chars).clamp(0, full.length);
+          buf
+            ..clear()
+            ..write(full.substring(0, keep));
+          assistantMsg.content = buf.toString();
+          emitTextPart(buf.toString());
+          final fullReasoning = reasoningBuf.toString();
+          final keepReasoning = (fullReasoning.length - event.reasoningChars)
+              .clamp(0, fullReasoning.length);
+          reasoningBuf
+            ..clear()
+            ..write(fullReasoning.substring(0, keepReasoning));
+          emitReasoningPart();
+        } else if (event is AgentTextEvent) {
+          buf.write(event.text);
+          assistantMsg.content = buf.toString();
+          emitTextPart(buf.toString());
+        } else if (event is AgentReasoningEvent) {
+          reasoningBuf.write(event.text);
+          emitReasoningPart();
+        } else if (event is AgentToolCallEvent) {
+          final tpId = _nextId('prt');
+          final input = _safeJsonArgs(event.call.argumentsJson);
+          toolParts[event.call.id] = {
+            'id': tpId,
+            'callID': event.call.id,
+            'tool': event.call.name,
+            'input': input,
+          };
+          _emit('message.part.updated', {
+            'part': {
+              'id': tpId,
+              'sessionID': session.id,
+              'messageID': assistantMsg.id,
+              'type': 'tool',
+              'tool': event.call.name,
+              'callID': event.call.id,
+              'state': {'status': 'running', 'input': input},
+            },
+          });
+        } else if (event is AgentToolResultEvent) {
+          // Call id se map karo — parallel calls (do task) me naam
+          // ek jaisa hota hai. Purane events (callId null) ke liye
+          // naam se fallback.
+          final prev = event.callId != null
+              ? toolParts[event.callId]
+              : toolParts.values.firstWhere(
+                  (p) => p['tool'] == event.toolName,
+                  orElse: () => {},
+                );
+          if (prev != null && prev.isNotEmpty) {
+            _emit('message.part.updated', {
+              'part': {
+                'id': prev['id'],
+                'sessionID': session.id,
+                'messageID': assistantMsg.id,
+                'type': 'tool',
+                'tool': event.toolName,
+                'callID': prev['callID'],
+                'state': {
+                  'status': event.ok ? 'completed' : 'error',
+                  'input': prev['input'],
+                  if (event.ok) 'output': event.output,
+                  if (!event.ok) 'error': event.output,
+                },
+              },
+            });
+          }
+        } else if (event is AgentErrorEvent) {
+          loopError = event.message;
+        }
       }
 
       // Backstop — orphan loop ke events `stopped` ki wajah se ignore
@@ -1318,7 +1485,7 @@ class MarkEngineServer {
       final maxOutput = limits.output > 0 ? limits.output : 4096;
 
       // Project ki apni hidayat (AGENTS.md) — model in par amal kare.
-      final instructions = await _readProjectInstructions(ctx.workspaceDir);
+      final instructions = await readProjectInstructions(ctx.workspaceDir);
 
       // Compaction handler — chhote model se structured summary.
       CompactionHandler makeCompactionHandler(ChatProvider p, String modelId) {
@@ -1337,9 +1504,7 @@ class MarkEngineServer {
                 const ChatMessage.system(
                   'You write precise session summaries for a coding agent.',
                 ),
-                ChatMessage.user(
-                  Constitution.compactionSummaryPrompt(capped),
-                ),
+                ChatMessage.user(Constitution.compactionSummaryPrompt(capped)),
               ],
               temperature: 0.2,
               maxTokens: 2000,
@@ -1366,6 +1531,15 @@ class MarkEngineServer {
           isCancelled: () => handle.cancelled,
           maxOutputTokens: maxOutput,
           onCompact: makeCompactionHandler(p, modelId),
+          // AGENTS.md loop ko alag se bhi — chunk reminder aur
+          // subagents tak jaye, sirf system prompt par na rukay.
+          projectInstructions: instructions,
+          // Done-gate: file badli ho to engine khud analyze/test
+          // chalaye ga, model ke "ho gaya" par done nahi hoga.
+          // Pehle normal chat me verify sirf model ki marzi thi.
+          verifyChecksProvider: () => detectVerifyChecks(ctx),
+          maxVerifyAttempts: config.maxVerifyAttempts,
+          hooks: runHooks,
         );
         return loop.run(
           systemPrompt: Constitution.buildSystemPrompt(
@@ -1394,7 +1568,7 @@ class MarkEngineServer {
             contextBudgetTokens: fittedBudget,
             maxOutputTokens: maxOutput,
           ),
-          keyProvider: keyProvider,
+          keyProvider: _keyFor,
           contextFactory: contextFactory,
         );
         final build = await builder.runBrief(
@@ -1406,6 +1580,7 @@ class MarkEngineServer {
           onCompact: makeCompactionHandler(provider, selection.modelId),
           onEvent: handleEvent,
           sessionId: session.id,
+          projectInstructions: instructions,
         );
         if (build.summary.isNotEmpty) {
           handleEvent(AgentTextEvent('\n\n${build.summary}'));
@@ -1448,7 +1623,7 @@ class MarkEngineServer {
           !continuation &&
           selection.modelId != 'openrouter/free' &&
           _isModelUnavailable(loopError)) {
-        final fallbackKey = await keyProvider('openrouter');
+        final fallbackKey = await _keyFor('openrouter');
         if (fallbackKey != null && fallbackKey.isNotEmpty) {
           handleEvent(
             const AgentTextEvent(

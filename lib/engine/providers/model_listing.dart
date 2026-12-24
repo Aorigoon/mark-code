@@ -16,10 +16,8 @@ import 'registry.dart';
 
 /// Model list lane ka tareeqa — production me [fetchProviderModels],
 /// tests me fake.
-typedef ModelFetcher = Future<Map<String, Object?>> Function(
-  ProviderInfo info, {
-  String? apiKey,
-});
+typedef ModelFetcher =
+    Future<Map<String, Object?>> Function(ProviderInfo info, {String? apiKey});
 
 /// Ek provider ke models lao — live fetch, fail par fallback.
 /// `apiKey` null ho to baghair auth try hota hai (OpenRouter ka /models
@@ -96,10 +94,10 @@ String _prettyName(String id) {
 }
 
 Map<String, Object?> _modelEntry(String id) => {
-      'id': id,
-      'name': _prettyName(id),
-      'limit': {'context': 0, 'output': 0},
-    };
+  'id': id,
+  'name': _prettyName(id),
+  'limit': {'context': 0, 'output': 0},
+};
 
 /// Curated fallback — fetch fail ho to bhi kuch dikhe. Sirf lambi
 /// muddat se stable slugs hain; live fetch hi asal source hai.
@@ -124,14 +122,8 @@ Map<String, Object?> fallbackModels(String providerId) {
       'llama-3.3-70b-versatile',
       'qwen/qwen3-32b',
     ],
-    'deepseek': [
-      'deepseek-chat',
-      'deepseek-reasoner',
-    ],
-    'openai': [
-      'gpt-4o',
-      'gpt-4o-mini',
-    ],
+    'deepseek': ['deepseek-chat', 'deepseek-reasoner'],
+    'openai': ['gpt-4o', 'gpt-4o-mini'],
   };
   final ids = lists[providerId];
   if (ids == null) return {};

@@ -56,10 +56,13 @@ class NativeCommandRunner implements CommandRunner {
       final errBuf = StringBuffer();
       proc.stdout.listen((d) => outBuf.write(String.fromCharCodes(d)));
       proc.stderr.listen((d) => errBuf.write(String.fromCharCodes(d)));
-      final code = await proc.exitCode.timeout(timeout, onTimeout: () {
-        proc.kill(ProcessSignal.sigkill);
-        return -1;
-      });
+      final code = await proc.exitCode.timeout(
+        timeout,
+        onTimeout: () {
+          proc.kill(ProcessSignal.sigkill);
+          return -1;
+        },
+      );
       // Streams ke flush ka thoda wait.
       await Future<void>.delayed(const Duration(milliseconds: 50));
       return CommandResult(

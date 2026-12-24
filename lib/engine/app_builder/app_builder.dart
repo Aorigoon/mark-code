@@ -40,18 +40,14 @@ class DesignBrief {
   });
 
   factory DesignBrief.fromJson(Map<String, Object?> json) => DesignBrief(
-        appName: json['appName'] as String? ?? 'App',
-        tagline: json['tagline'] as String? ?? '',
-        screens: (json['screens'] as List?)
-                ?.map((e) => e.toString())
-                .toList() ??
-            [],
-        navigation: json['navigation'] as String? ?? 'bottom-nav',
-        features: (json['features'] as List?)
-                ?.map((e) => e.toString())
-                .toList() ??
-            [],
-      );
+    appName: json['appName'] as String? ?? 'App',
+    tagline: json['tagline'] as String? ?? '',
+    screens:
+        (json['screens'] as List?)?.map((e) => e.toString()).toList() ?? [],
+    navigation: json['navigation'] as String? ?? 'bottom-nav',
+    features:
+        (json['features'] as List?)?.map((e) => e.toString()).toList() ?? [],
+  );
 }
 
 class AppBuildResult {
@@ -98,6 +94,9 @@ class AppBuilder {
     bool Function()? isCancelled,
     CompactionHandler? onCompact,
     String? sessionId,
+    // Project ki AGENTS.md hidayat — normal chat ki tarah app-build me
+    // bhi system prompt me jati hai (pehle yahan gir jati thi).
+    String? projectInstructions,
   }) async {
     final phases = PhaseController();
     final apiKey = await keyProvider(config.providerId);
@@ -113,8 +112,9 @@ class AppBuilder {
       apiKey: apiKey,
     );
     final tokens = MarkDesignTokens.forTheme('neutral');
-    final ctx = (await contextFactory(workspaceDir ?? config.workspaceDir))
-        .copyWith(sessionId: sessionId);
+    final ctx = (await contextFactory(
+      workspaceDir ?? config.workspaceDir,
+    )).copyWith(sessionId: sessionId);
     var totalSteps = 0;
 
     // 1. BRIEF — chhote model se bhi chal sakta hai.
@@ -138,9 +138,7 @@ class AppBuilder {
         ],
         temperature: 0.3,
       );
-      brief = DesignBrief.fromJson(
-        _extractJson(briefCompletion.text),
-      );
+      brief = DesignBrief.fromJson(_extractJson(briefCompletion.text));
     } catch (e) {
       brief = DesignBrief(
         appName: 'App',
@@ -157,27 +155,32 @@ class AppBuilder {
         platform: platform,
         tokens: tokens,
       ),
-      currentGoal: 'Build "${brief.appName}": ${brief.tagline}\n'
+      currentGoal:
+          'Build "${brief.appName}": ${brief.tagline}\n'
           'Screens: ${brief.screens.join(', ')}\n'
           'Navigation: ${brief.navigation}\n'
           'Features: ${brief.features.join(', ')}',
       projectMemory: memory?.buildBlock(),
+      projectInstructions: projectInstructions,
     );
     final loop = AgentLoop(
       provider: provider,
       model: config.model,
       tools: defaultTools(),
       toolContext: ctx,
-      providerFactory: () => ProviderRegistry.build(
-        providerId: config.providerId,
-        apiKey: apiKey,
-      ),
+      providerFactory: () =>
+          ProviderRegistry.build(providerId: config.providerId, apiKey: apiKey),
       phases: phases,
       maxSteps: config.maxSteps,
       contextBudgetTokens: config.contextBudgetTokens,
       maxOutputTokens: config.maxOutputTokens,
       isCancelled: isCancelled,
       onCompact: onCompact,
+      // System prompt me pehle se hai; loop ko alag se is liye ke
+      // chunk reminder + subagents tak bhi MD hidayat jaye.
+      // Verify gate yahan band hai — neeche AppBuilder ka apna
+      // verify loop hai, do dafa nahi chalana.
+      projectInstructions: projectInstructions,
     );
     final buildResult = await loop.run(
       systemPrompt: systemPrompt,
@@ -221,11 +224,13 @@ class AppBuilder {
       maxAttempts: config.maxVerifyAttempts,
     );
     VerifyReport? report;
-    for (var attempt = 1;
-        attempt <= config.maxVerifyAttempts;
-        attempt++) {
+    for (var attempt = 1; attempt <= config.maxVerifyAttempts; attempt++) {
       report = await verify.runOnce(ctx, attempt: attempt);
       if (report.passed) break;
+      // Aakhri attempt ke baad fix round nahi — fix ke baad verify
+      // dobara chal hi nahi sakta tha, report purani fail rehti thi
+      // aur summary jhoot bolti thi.
+      if (attempt >= config.maxVerifyAttempts) break;
       // Fix round — failure report agent ko wapas.
       phases.transitionTo(EnginePhase.execute);
       final fix = await loop.run(
@@ -244,15 +249,19 @@ class AppBuilder {
 
     final ok = report?.passed ?? false;
     if (ok) phases.transitionTo(EnginePhase.done);
+    // Summary me asal checks ke naam — toolchain na ho to sirf file
+    // checks chale hote hain, "analyze + test pass" jhoot hota tha.
+    final checkNames =
+        report?.lastOutcomes.map((o) => o.summary).join(', ') ?? '';
     return AppBuildResult(
       success: ok,
       brief: brief,
       summary: ok
-          ? '"${brief.appName}" ban gayi — analyze + test pass. '
-              'Screens: ${brief.screens.join(', ')}.'
+          ? '"${brief.appName}" ban gayi — engine verify pass '
+                '($checkNames). Screens: ${brief.screens.join(', ')}.'
           : '"${brief.appName}" bani lekin verify fail hai '
-              '(${config.maxVerifyAttempts} attempts ke baad). '
-              '${report?.failureReport ?? ''}',
+                '(${config.maxVerifyAttempts} attempts ke baad). '
+                '${report?.failureReport ?? ''}',
       verifyReport: report,
       stepsUsed: totalSteps,
     );
@@ -262,34 +271,18 @@ class AppBuilder {
   /// file-structure checks (phone par flutter/node aksar nahi hote;
   /// build ke dauran model ne install kar liya ho to `which` use pakar
   /// lega kyunke ye check build ke BAAD chalta hai).
-  Future<List<VerifyCheck>> _checksFor(
-    String platform,
-    ToolContext ctx,
-  ) async {
-    Future<bool> hasTool(String name) async {
-      try {
-        final res = await ctx.runner.run(
-          'which $name',
-          cwd: ctx.workspaceDir,
-          timeout: const Duration(seconds: 15),
-        );
-        return res.ok;
-      } catch (_) {
-        return false;
-      }
-    }
-
+  Future<List<VerifyCheck>> _checksFor(String platform, ToolContext ctx) async {
+    // Asal checks pehle (detectVerifyChecks — build ke BAAD chalta
+    // hai, model ne toolchain install kiya ho to pakra jata hai).
+    final detected = await detectVerifyChecks(ctx);
+    if (detected.isNotEmpty) return detected;
+    // Toolchain nahi — kam se kam structure check, lekin summary
+    // inhi ke naam legi, analyze/test pass ka dawa nahi hoga.
     if (platform == 'flutter') {
-      if (await hasTool('flutter')) {
-        return [FlutterChecks.analyze, FlutterChecks.test];
-      }
       return const [
         FileExistsCheck('pubspec', 'pubspec.yaml'),
         FileExistsCheck('entry', 'lib/main.dart'),
       ];
-    }
-    if (await hasTool('npm')) {
-      return const [ShellCheck('build', 'npm run build')];
     }
     return const [
       FileExistsCheck('package.json', 'package.json'),

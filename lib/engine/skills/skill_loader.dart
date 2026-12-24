@@ -21,9 +21,7 @@ class SkillInfo {
 
 /// Frontmatter (`---\nkey: value\n---`) se ek key nikalo.
 String? frontmatterValue(String text, String key) {
-  final m = RegExp(
-    r'^---\s*\n([\s\S]*?)\n---',
-  ).firstMatch(text);
+  final m = RegExp(r'^---\s*\n([\s\S]*?)\n---').firstMatch(text);
   if (m == null) return null;
   for (final line in m.group(1)!.split('\n')) {
     final kv = RegExp(r'^([A-Za-z_][\w-]*):\s*(.*)$').firstMatch(line);
@@ -50,13 +48,9 @@ Future<List<SkillInfo>> loadSkills(String skillsDir) async {
     if (!await file.exists()) continue;
     try {
       final text = await file.readAsString();
-      final name =
-          frontmatterValue(text, 'name') ??
-          e.path.split('/').last;
+      final name = frontmatterValue(text, 'name') ?? e.path.split('/').last;
       final description = frontmatterValue(text, 'description') ?? '';
-      out.add(
-        SkillInfo(name: name, description: description, path: file.path),
-      );
+      out.add(SkillInfo(name: name, description: description, path: file.path));
     } catch (_) {}
   }
   out.sort((a, b) => a.name.compareTo(b.name));
@@ -86,8 +80,6 @@ Future<String?> readSkill(String skillsDir, String name) async {
 /// System prompt ke liye skills ki list (ek line har skill).
 String skillsPromptSection(List<SkillInfo> skills) {
   if (skills.isEmpty) return '';
-  final lines = skills.map(
-    (s) => '- `${s.name}`: ${s.description}',
-  );
+  final lines = skills.map((s) => '- `${s.name}`: ${s.description}');
   return 'Available skills (use_skill tool se poori hidayat parho, phir us par amal karo):\n${lines.join('\n')}';
 }

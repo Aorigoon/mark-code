@@ -81,9 +81,13 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                 child: Transform.translate(offset: Offset(0, 24 * (1 - t)), child: child),
               );
             },
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(24, pad.top, 24, pad.bottom + 18),
-              child: Column(
+            child: Center(
+              child: ConstrainedBox(
+                // Desktop: a clean centered card column, not full-width stretch.
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(24, pad.top, 24, pad.bottom + 18),
+                  child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Spacer(flex: 5),
@@ -102,7 +106,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Your AI that builds, right on your phone.',
+                    'Your AI that builds.',
                     textAlign: TextAlign.center,
                     style: base.copyWith(fontSize: 15.5, color: AppColors.textSecondary),
                   ),
@@ -174,7 +178,9 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                     ),
                     textAlign: TextAlign.center,
                   ),
-                ],
+                  ],
+                  ),
+                ),
               ),
             ),
           ),

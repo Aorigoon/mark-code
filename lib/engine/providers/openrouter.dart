@@ -22,15 +22,15 @@ class OpenRouterProvider extends OpenAICompatibleProvider {
   static const freeRouterModel = 'openrouter/free';
 
   OpenRouterProvider({required super.apiKey})
-      : super(
-          id: 'openrouter',
-          label: 'OpenRouter',
-          baseUrl: defaultBaseUrl,
-          extraHeaders: const {
-            'HTTP-Referer': 'https://github.com/Aorigoon/mark-code',
-            'X-Title': 'Mark Code',
-          },
-        );
+    : super(
+        id: 'openrouter',
+        label: 'OpenRouter',
+        baseUrl: defaultBaseUrl,
+        extraHeaders: const {
+          'HTTP-Referer': 'https://github.com/Aorigoon/mark-code',
+          'X-Title': 'Mark Code',
+        },
+      );
 
   /// Live `:free` models ki list — GET /models se, sirf $0 wale.
   /// Free list badalti rehti hai, is liye hardcode par bharosa nahi.
@@ -42,7 +42,9 @@ class OpenRouterProvider extends OpenAICompatibleProvider {
       final resp = await req.close();
       if (resp.statusCode != 200) {
         throw ProviderException(
-            'OpenRouter /models ${resp.statusCode}', resp.statusCode);
+          'OpenRouter /models ${resp.statusCode}',
+          resp.statusCode,
+        );
       }
       final text = await resp.transform(utf8.decoder).join();
       final decoded = jsonDecode(text) as Map<String, Object?>;
@@ -53,12 +55,14 @@ class OpenRouterProvider extends OpenAICompatibleProvider {
         final id = m['id'] as String? ?? '';
         if (!id.endsWith(':free')) continue;
         final pricing = m['pricing'] as Map<String, Object?>?;
-        free.add(OpenRouterModel(
-          id: id,
-          name: (m['name'] as String?) ?? id,
-          contextLength: (m['context_length'] as num?)?.toInt() ?? 0,
-          promptPrice: pricing?['prompt'] as String? ?? '0',
-        ));
+        free.add(
+          OpenRouterModel(
+            id: id,
+            name: (m['name'] as String?) ?? id,
+            contextLength: (m['context_length'] as num?)?.toInt() ?? 0,
+            promptPrice: pricing?['prompt'] as String? ?? '0',
+          ),
+        );
       }
       return free;
     } finally {

@@ -52,9 +52,7 @@ class CustomProviders {
     final file = File(filePath);
     await file.parent.create(recursive: true);
     final tmp = File('$filePath.tmp');
-    await tmp.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(json),
-    );
+    await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(json));
     await tmp.rename(filePath);
   }
 

@@ -13,11 +13,18 @@ in-process. Koi alag binary download nahi, koi alag server process nahi.
 | Validator | `loop/tool_call_validator.dart` | ghalat tool call execute nahi hoti, repair hint wapas |
 | Providers | `providers/` | OpenAI-compatible adapter + OpenRouter + catalog (BYOK) |
 | Tools | `tools/` | read/write/edit/list/search/run_command + permission gate |
+| MCP | `mcp/` | remote HTTP + OAuth (PKCE, tokens secure storage me) aur local stdio (proot process); config me sirf `{env:NAME}` references, purani plaintext entries khud migrate hoti hain |
+| LSP + codesearch | `tools/lsp_tool.dart`, `tools/extra_tools.dart` | language server queries (definition/references/hover/symbols/call hierarchy) + Exa code context |
 | Verify loop | `verify/verify_loop.dart` | analyze/test/build — fail ho to fix karke dobara |
 | Memory | `memory/engine_memory.dart` | user/project facts + decisions, har run me yaad |
 | Design | `design/` | Astryx foundations (tokens) + app-builder prompt |
 | App builder | `app_builder/app_builder.dart` | single prompt → brief → plan → build → verify |
 | Compat server | `server/compat_server.dart` | OpenCode-compatible HTTP+SSE (127.0.0.1:4096) |
+| Bash policy | `tools/bash_policy.dart` | khatarnak command approval, tabah-kun block (compound/sudo ke peeche bhi) |
+| Hooks | `loop/tool_hooks.dart` | pre/post tool hooks — Dart callbacks + user ki `hooks.json` (workspace se bahar) |
+| Checkpoint | `tools/checkpoint.dart` | write/edit/patch se pehle snapshot `.mark/checkpoints/`, `checkpoint` tool se undo |
+| Plugins | `plugins/plugin_loader.dart` | `<name>/plugin.json` bundle — skills + hooks + MCP config |
+| Scheduler | `loop/agent_loop.dart` | tool metadata (`isConcurrencySafe`) se parallel batches, baaqi barrier |
 
 ## Providers (BYOK)
 

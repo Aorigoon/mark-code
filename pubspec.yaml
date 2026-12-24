@@ -17,6 +17,8 @@ dependencies:
   flutter_foreground_task: ^8.15.0
   # Agent layer (OpenCode client, chat UI, previews)
   http: ^1.6.0
+  # OAuth PKCE (S256) ke liye SHA-256 — MCP OAuth flow.
+  crypto: ^3.0.6
   flutter_markdown_plus: ^1.0.12
   webview_flutter: ^4.14.1
   flutter_secure_storage: ^10.0.0
@@ -44,71 +46,3 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  fonts:
-    # Main app font: Schibsted Grotesk (OFL), a free grotesk in the spirit of GT Standard.
-    - family: Schibsted
-      fonts:
-        - asset: assets/fonts/SchibstedGrotesk-Regular.ttf
-        - asset: assets/fonts/SchibstedGrotesk-Medium.ttf
-          weight: 500
-        - asset: assets/fonts/SchibstedGrotesk-SemiBold.ttf
-          weight: 600
-        - asset: assets/fonts/SchibstedGrotesk-Bold.ttf
-          weight: 700
-    - family: Geist
-      fonts:
-        - asset: assets/fonts/Geist-Regular.ttf
-        - asset: assets/fonts/Geist-Medium.ttf
-          weight: 500
-        - asset: assets/fonts/Geist-SemiBold.ttf
-          weight: 600
-        - asset: assets/fonts/Geist-Bold.ttf
-          weight: 700
-  assets:
-    - assets/proot
-    # NOTE: .gz naam mat do — Flutter 3.50 build me .gz assets ko gunzip karke
-    # .gz hata deta hai (APK me .tar ban jata hai) jab ke manifest .tar.gz
-    # maangta hai, is liye setup fail hota hai. Andar ka content abhi bhi
-    # gzipped tar hai, sirf naam .bin hai.
-    - assets/ubuntu-rootfs.tar.bin
-    - assets/libtalloc.so.2
-    - assets/libandroid-shmem.so
-    - assets/loader
-    - assets/loader32
-    - assets/mascot/
-    - assets/pets/
-    - assets/logos/
-    - assets/opencode/
-    - assets/opencode/skills/mark-clean/
-    - assets/opencode/tools/
-    - assets/opencode/tools/youtube/
-    - assets/opencode/tools/youtube/yt-audit/
-    - assets/opencode/tools/youtube/yt-banner/
-    - assets/opencode/tools/youtube/yt-channel/
-    - assets/opencode/tools/youtube/yt-chapters/
-    - assets/opencode/tools/youtube/yt-comment/
-    - assets/opencode/tools/youtube/yt-edit/
-    - assets/opencode/tools/youtube/yt-package/
-    - assets/opencode/tools/youtube/yt-plan/
-    - assets/opencode/tools/youtube/yt-policy/
-    - assets/opencode/tools/youtube/yt-retention/
-    - assets/opencode/tools/youtube/yt-script/
-    - assets/opencode/tools/youtube/yt-seo/
-    - assets/opencode/tools/youtube/yt-shorts/
-    - assets/opencode/tools/youtube/yt-upload/
-    - assets/opencode/tools/youtube/yt-viral/
-    - assets/opencode/media/
-    - assets/opencode/tools/video/map/
-    - assets/opencode/tools/video/article-card/
-    - assets/opencode/tools/video/real-photo/
-    - assets/opencode/tools/video/meme-maker/
-    - assets/opencode/tools/video/meme-fx/
-    - assets/opencode/tools/video/script-plan/
-    - assets/opencode/tools/video/transitions/
-    - assets/opencode/tools/video/kaggle-render/
-    - assets/opencode/skills/youtube/
-    - assets/opencode/skills/tool-maker/
-    - assets/opencode/skills/mcp-server/
-    - assets/legal/
-    - third_party/opencode/LICENSE
-    - third_party/geist/LICENSE

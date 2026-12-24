@@ -9,6 +9,10 @@
 ///
 /// Strict points:
 /// - Har request par system prompt + constitution dobara bheja jata hai.
+/// - AGENTS.md hidayat engine khud system prompt me lazmi lagata hai,
+///   har chunk/continue par yaad dilata hai, subagents ko bhi deta hai.
+/// - File badli ho to done se pehle engine khud verify chalata hai —
+///   fail par fix round, model ke "ho gaya" par done nahi hota.
 /// - Ghalat tool call execute nahi hoti — repair hint ke saath wapas.
 /// - Context budget bharne par compaction hoti hai (summary + constitution),
 ///   history chup-chaap kaati nahi jati.
@@ -18,11 +22,15 @@ import 'dart:async';
 import 'dart:io';
 
 import '../providers/provider.dart';
+import '../tools/bash_policy.dart';
 import '../tools/builtin_tools.dart';
+import '../tools/checkpoint.dart';
 import '../tools/tool.dart';
+import '../verify/verify_loop.dart';
 import 'state_machine.dart';
 import 'strict_rules.dart';
 import 'tool_call_validator.dart';
+import 'tool_hooks.dart';
 
 /// Loop se bahar aane wale events (UI / SSE inko dikhata hai).
 abstract class AgentEvent {
@@ -196,6 +204,46 @@ class AgentLoop {
   /// Retry delay (test seam — default [defaultRetryDelay]).
   final Duration Function(int attempt, Duration? wait)? retryDelayFor;
 
+  /// Project ki AGENTS.md hidayat. Engine khud system prompt me
+  /// lazmi lagata hai (caller bhool jaye tab bhi), har chunk/
+  /// continue par yaad dilata hai, aur subagents ko bhi deta hai —
+  /// MD ignore karna model ke ikhtiyar me nahi chhora jata.
+  final String? projectInstructions;
+
+  /// Done-gate verify: model "ho gaya" kahe aur is run me file
+  /// badli ho to engine khud ye checks chalata hai (model ke kehne
+  /// par nahi rukta). Null = gate band (AppBuilder apna verify
+  /// chalata hai). Khaali list = toolchain nahi mila, done par
+  /// saaf note lagega ke verify nahi ho saka. Gate par hi resolve
+  /// hota hai, taake chat-only sawal par `which` bhi na chale.
+  final Future<List<VerifyCheck>> Function()? verifyChecksProvider;
+
+  /// Verify fail par kitne fix round (kul attempts).
+  final int maxVerifyAttempts;
+
+  /// Tool hooks (pre/post) — user ke checks, har tool call par.
+  final ToolHooks hooks;
+
+  /// Mutating file tool se pehle checkpoint snapshot (undo ke liye).
+  final bool checkpoints;
+
+  // Chunk recursion me state bacha rahe, is liye instance par hai.
+  // Naya run (chunkIndex 0) inhe reset karta hai.
+  var _mutatedWorkspace = false;
+  var _verifyAttempts = 0;
+
+  /// File/workspace badalne wale tools — in ke kamyab chalne ke
+  /// baad hi verify gate lagta hai (sawal-jawab par analyze nahi).
+  static const mutatingTools = {
+    'write_file',
+    'edit_file',
+    'run_command',
+    'create_agent',
+    'add_mcp',
+    'mark_tools',
+    'task',
+  };
+
   AgentLoop({
     required this.provider,
     required this.model,
@@ -210,7 +258,27 @@ class AgentLoop {
     this.isCancelled,
     this.maxOutputTokens,
     this.retryDelayFor,
+    this.projectInstructions,
+    this.verifyChecksProvider,
+    this.maxVerifyAttempts = 3,
+    this.hooks = ToolHooks.none,
+    this.checkpoints = true,
   }) : phases = phases ?? PhaseController();
+
+  bool get _hasInstructions =>
+      projectInstructions != null && projectInstructions!.trim().isNotEmpty;
+
+  /// System prompt me MD lazmi — pehle se ho (buildSystemPrompt se)
+  /// to dobara nahi lagta.
+  String _withInstructions(String systemPrompt) {
+    if (!_hasInstructions || systemPrompt.contains(projectInstructions!)) {
+      return systemPrompt;
+    }
+    return '$systemPrompt\n${Constitution.projectInstructionsBlock(projectInstructions!)}';
+  }
+
+  String _remind(String note) =>
+      _hasInstructions ? '$note${Constitution.instructionsReminder}' : note;
 
   /// Default retry delay: exponential 2s, 4s, 8s, 16s, 30s cap.
   /// Rate-limit ka retry-after bhi 30s tak mana jata hai.
@@ -221,9 +289,7 @@ class AgentLoop {
           : wait;
     }
     final d = Duration(seconds: 2 << attempt.clamp(0, 4));
-    return d > const Duration(seconds: 30)
-        ? const Duration(seconds: 30)
-        : d;
+    return d > const Duration(seconds: 30) ? const Duration(seconds: 30) : d;
   }
 
   /// Ek subagent chalao — apni provider instance, apna chhota loop
@@ -248,6 +314,11 @@ class AgentLoop {
       toolTimeout: toolTimeout,
       isCancelled: isCancelled,
       maxOutputTokens: maxOutputTokens,
+      // MD hidayat subagent par bhi laagu — pehle subagent khaali
+      // prompt par chalta tha, AGENTS.md wahan gir jati thi.
+      projectInstructions: projectInstructions,
+      hooks: hooks,
+      checkpoints: checkpoints,
     );
     final result = await sub.run(
       systemPrompt:
@@ -257,7 +328,8 @@ class AgentLoop {
           'same workspace. Do not ask the user anything (you cannot '
           'reach them); if something is unclear, state your assumption '
           'and continue. Keep the final answer focused: what you found '
-          'or did, with file paths and key facts.',
+          'or did, with file paths and key facts.\n\n'
+          '${Constitution.constitutionBlock}',
       history: [ChatMessage(role: 'user', content: prompt)],
     );
     final text = result.text.trim();
@@ -270,11 +342,20 @@ class AgentLoop {
     required String systemPrompt,
     required List<ChatMessage> history,
     void Function(AgentEvent event)? onEvent,
+    int chunkIndex = 0,
   }) async {
+    // MD hidayat engine khud lazmi lagata hai — caller ke system
+    // prompt me ho ya na ho, har request par yehi effective prompt
+    // jata hai (compaction/chunk ke baad bhi).
+    final effectiveSystemPrompt = _withInstructions(systemPrompt);
+    if (chunkIndex == 0) {
+      _mutatedWorkspace = false;
+      _verifyAttempts = 0;
+    }
     final toolDefs = {for (final t in tools) t.name: t.definition};
     final toolByName = {for (final t in tools) t.name: t};
     final messages = <ChatMessage>[
-      ChatMessage.system(systemPrompt),
+      ChatMessage.system(effectiveSystemPrompt),
       ...history,
     ];
     var steps = 0;
@@ -286,6 +367,8 @@ class AgentLoop {
     var lengthContinuations = 0;
     var overflowCompactions = 0;
     var emptyResponses = 0;
+    var stepChunks = chunkIndex;
+    final callSignatures = <String, int>{};
 
     void emit(AgentEvent e) => onEvent?.call(e);
 
@@ -310,7 +393,7 @@ class AgentLoop {
           ? retryDelayFor!(attempt, wait)
           : defaultRetryDelay(attempt, wait);
       if (delay > Duration.zero) await Future.delayed(delay);
-      messages.add(const ChatMessage(role: 'user', content: continueNote));
+      messages.add(ChatMessage(role: 'user', content: _remind(continueNote)));
       return true;
     }
 
@@ -426,7 +509,7 @@ class AgentLoop {
       // Pehle se execute/verify me hon to theek hai.
     }
 
-    while (steps < maxSteps) {
+    while (steps < maxSteps * (stepChunks + 1)) {
       if (isCancelled?.call() ?? false) {
         return AgentResult(
           text: lastText,
@@ -454,7 +537,7 @@ class AgentLoop {
 
       // Har request par constitution dobara — model bhool nahi sakta.
       final requestMessages = <ChatMessage>[
-        ChatMessage.system(systemPrompt),
+        ChatMessage.system(effectiveSystemPrompt),
         ...messages.where((m) => m.role != 'system'),
       ];
 
@@ -571,7 +654,7 @@ class AgentLoop {
           lengthContinuations++;
           messages.add(ChatMessage.assistant(text));
           messages.add(
-            const ChatMessage(role: 'user', content: lengthContinueNote),
+            ChatMessage(role: 'user', content: _remind(lengthContinueNote)),
           );
           continue;
         }
@@ -591,19 +674,115 @@ class AgentLoop {
           emptyResponses < 1) {
         emptyResponses++;
         messages.add(
-          const ChatMessage(
+          ChatMessage(
             role: 'user',
-            content:
-                '[System: Tumhara jawab khaali aaya — dobara jawab do. '
-                'Agar kaam baaqi hai to use jaari rakho, agar khatam hai '
-                'to mukammal summary do.]',
+            content: _remind(
+              '[System: Tumhara jawab khaali aaya — dobara jawab do. '
+              'Agar kaam baaqi hai to use jaari rakho, agar khatam hai '
+              'to mukammal summary do.]',
+            ),
           ),
         );
         continue;
       }
 
-      // Koi tool call nahi — model ka jawab aa gaya, kaam khatam.
+      // Koi tool call nahi — model "ho gaya" keh raha hai. Lekin
+      // is run me file badli ho to done engine ke verify se guzrega,
+      // model ke kehne par nahi: checks engine khud chalata hai,
+      // fail ho to failure report ke saath fix round, attempts
+      // khatam hon to saaf verify_failed (jhoota done nahi).
       if (calls.isEmpty) {
+        final gate = verifyChecksProvider;
+        if (gate != null &&
+            _mutatedWorkspace &&
+            !(isCancelled?.call() ?? false)) {
+          final checks = await gate();
+          if (checks.isEmpty) {
+            // Toolchain nahi mila — verify ka jhoot nahi, saaf note.
+            const note =
+                '\n\n[Engine verify: is project ke liye koi check '
+                '(analyze/test) nahi chal saka — toolchain nahi mila. '
+                'Kaam verify ke baghair khatam ho raha hai.]';
+            emit(const AgentTextEvent(note));
+            text += note;
+          } else {
+            _verifyAttempts++;
+            try {
+              phases.transitionTo(EnginePhase.verify);
+              emit(AgentPhaseEvent(phases.phase));
+            } catch (_) {}
+            final verifyCall = ToolCall(
+              id: 'engine-verify-$_verifyAttempts',
+              name: 'verify',
+              argumentsJson:
+                  '{"checks": [${checks.map((c) => '"${c.name}"').join(', ')}]}',
+            );
+            emit(AgentToolCallEvent(verifyCall));
+            final report = await VerifyLoop(
+              checks: checks,
+              maxAttempts: maxVerifyAttempts,
+            ).runOnce(toolContext, attempt: _verifyAttempts);
+            emit(
+              AgentToolResultEvent(
+                'verify',
+                report.passed,
+                report.passed
+                    ? report.lastOutcomes.map((o) => o.summary).join('\n')
+                    : report.failureReport,
+                callId: verifyCall.id,
+              ),
+            );
+            if (report.passed) {
+              try {
+                phases.transitionTo(EnginePhase.done);
+                emit(AgentPhaseEvent(phases.phase));
+              } catch (_) {}
+              final note =
+                  '\n\n[Engine verify pass: '
+                  '${report.lastOutcomes.map((o) => o.summary).join(', ')}]';
+              emit(AgentTextEvent(note));
+              text += note;
+            } else if (_verifyAttempts < maxVerifyAttempts) {
+              try {
+                phases.transitionTo(EnginePhase.execute);
+                emit(AgentPhaseEvent(phases.phase));
+              } catch (_) {}
+              messages.add(ChatMessage.assistant(text));
+              messages.add(
+                ChatMessage(
+                  role: 'user',
+                  content: _remind(
+                    '[System: Engine verify fail hui — kaam abhi '
+                    'khatam nahi. In ghaltiyon ko theek karo, kuch '
+                    'aur mat badlo, phir summary do.]\n'
+                    '${report.failureReport}',
+                  ),
+                ),
+              );
+              continue;
+            } else {
+              final note =
+                  '\n\n[Engine verify FAIL — $maxVerifyAttempts '
+                  'attempts ke baad bhi checks pass nahi hue. '
+                  'Kaam adhoora hai.]\n${report.failureReport}';
+              emit(AgentTextEvent(note));
+              emit(
+                AgentErrorEvent(
+                  'Verify fail — $maxVerifyAttempts attempts ke baad '
+                  'bhi checks pass nahi hue.',
+                ),
+              );
+              return AgentResult(
+                text: text + note,
+                stepsUsed: steps,
+                toolCallsMade: callsMade,
+                finishReason: 'verify_failed',
+                estimatedInputTokens: inTokens,
+                estimatedOutputTokens: outTokens,
+              );
+            }
+          }
+        }
         emit(AgentDoneEvent(text, steps));
         return AgentResult(
           text: text,
@@ -650,6 +829,25 @@ class AgentLoop {
             cancelled: false,
           );
         }
+        // Doom loop: wahi call baar baar — 3 par warning result,
+        // 5 par rok do taake model tareeqa badle.
+        final sig = '${call.name}:${call.argumentsJson}';
+        final seen = (callSignatures[sig] ?? 0) + 1;
+        callSignatures[sig] = seen;
+        if (seen >= 5) {
+          return (
+            message: ChatMessage(
+              role: 'tool',
+              content:
+                  'DOOM LOOP: yehi call $seen baar ho chuki hai. Ye call '
+                  'ab band hai. Tareeqa badlo, doosra tool ya doosra '
+                  'approach use karo, ya user ko batao kahan atke ho.',
+              toolCallId: call.id,
+            ),
+            askedUserOk: false,
+            cancelled: false,
+          );
+        }
         final tool = toolByName[call.name]!;
         final perm = execCtx.permissionFor(call.name);
         if (perm == ToolPermission.denied) {
@@ -688,11 +886,108 @@ class AgentLoop {
             );
           }
         }
+        var args = validation.args!;
+
+        // Bash policy: khatarnak command approval ke baghair nahi,
+        // tabah-kun command approval se bhi nahi.
+        Future<String?> bashGate(Map<String, Object?> a) async {
+          if (call.name != 'run_command') return null;
+          final verdict = classifyCommand(a['command']?.toString() ?? '');
+          if (verdict.isDenied) {
+            return 'Ye command blocked hai (${verdict.reason}). '
+                'Mehfooz tareeqa use karo.';
+          }
+          if (verdict.needsApproval) {
+            final ask = execCtx.onAskPermission;
+            final allowed = ask != null ? await ask(tool, a) : false;
+            if (!allowed) {
+              return 'Khatarnak command (${verdict.reason}) user ne '
+                  'approve nahi ki. Mehfooz tareeqa use karo ya '
+                  'ask_user se poochho.';
+            }
+          }
+          return null;
+        }
+
+        var gateError = await bashGate(args);
+        if (gateError != null) {
+          emit(
+            AgentToolResultEvent(call.name, false, gateError, callId: call.id),
+          );
+          return (
+            message: ChatMessage(
+              role: 'tool',
+              content: 'ERROR: $gateError',
+              toolCallId: call.id,
+            ),
+            askedUserOk: false,
+            cancelled: false,
+          );
+        }
+
+        // Pre-hooks: rok sakte hain, args badal sakte hain. Args
+        // badle hon to bash policy dobara — hook rewrite se
+        // khatarnak command approval bypass nahi kar sakti.
+        if (!hooks.isEmpty) {
+          final decision = await hooks.runPre(call.name, args);
+          if (!decision.allowed) {
+            final why = 'Hook ne roka: ${decision.reason ?? 'wajah nahi di'}';
+            emit(AgentToolResultEvent(call.name, false, why, callId: call.id));
+            return (
+              message: ChatMessage(
+                role: 'tool',
+                content: 'ERROR: $why',
+                toolCallId: call.id,
+              ),
+              askedUserOk: false,
+              cancelled: false,
+            );
+          }
+          if (decision.args != null) {
+            args = decision.args!;
+            gateError = await bashGate(args);
+            if (gateError != null) {
+              emit(
+                AgentToolResultEvent(
+                  call.name,
+                  false,
+                  gateError,
+                  callId: call.id,
+                ),
+              );
+              return (
+                message: ChatMessage(
+                  role: 'tool',
+                  content: 'ERROR: $gateError',
+                  toolCallId: call.id,
+                ),
+                askedUserOk: false,
+                cancelled: false,
+              );
+            }
+          }
+        }
+
+        // Checkpoint: file badalne se pehle snapshot (undo).
+        if (checkpoints) {
+          final targets = _checkpointTargets(call.name, args);
+          if (targets.isNotEmpty) {
+            try {
+              await CheckpointStore(
+                execCtx.workspaceDir,
+              ).create(call.name, targets);
+            } catch (_) {
+              // Snapshot fail ho to kaam nahi rukta — undo bas
+              // is tabdeeli ka nahi milega.
+            }
+          }
+        }
+
         ToolResult result;
         final timeout = tool.timeoutOverride ?? toolTimeout;
         try {
           result = await runCancellable(
-            tool.execute(validation.args!, execCtx),
+            tool.execute(args, execCtx),
           ).timeout(timeout);
         } on _ToolCancelled {
           return (message: null, askedUserOk: false, cancelled: true);
@@ -701,11 +996,21 @@ class AgentLoop {
         } catch (e) {
           result = ToolResult.fail(e.toString());
         }
-        final shown = await truncateWithFile(
-          result.asMessage,
-          call.name,
-          call.id,
-        );
+        // Workspace badla — done se pehle engine verify gate lagega.
+        if (result.ok &&
+            (tool.mutatesWorkspace || mutatingTools.contains(call.name))) {
+          _mutatedWorkspace = true;
+        }
+        var output = result.asMessage;
+        if (!hooks.isEmpty) {
+          output = await hooks.runPost(
+            call.name,
+            args,
+            ok: result.ok,
+            output: output,
+          );
+        }
+        final shown = await truncateWithFile(output, call.name, call.id);
         emit(
           AgentToolResultEvent(call.name, result.ok, shown, callId: call.id),
         );
@@ -721,27 +1026,32 @@ class AgentLoop {
       }
 
       var askedUser = false;
-      // Saari calls task hon to parallel chalao (subagents ek saath);
-      // warna pehle jaisa sequential.
-      final parallelTasks =
-          calls.length > 1 && calls.every((c) => c.name == 'task');
-      if (parallelTasks) {
-        final results = await Future.wait(calls.map(executeOne));
-        for (final r in results) {
-          if (r.message != null) messages.add(r.message!);
-          if (r.askedUserOk) askedUser = true;
-        }
-      } else {
-        for (final call in calls) {
-          final r = await executeOne(call);
-          if (r.cancelled) {
-            // User ne beech me roka — baaqi calls chhoro, loop agle
-            // step par cancel check karke bahar nikal jayega.
-            break;
+      // Parallel scheduler (tool metadata se): lagataar
+      // concurrency-safe calls ek batch me parallel, baaqi har ek
+      // apni barrier — pehle ya to sab parallel ya sab sequential
+      // hota tha, mixed batch (read+read+write) slow tha. Results
+      // hamesha asal tartib me messages me jate hain.
+      bool isSafe(ToolCall c) => toolByName[c.name]?.isConcurrencySafe ?? false;
+      var i = 0;
+      while (i < calls.length) {
+        final batch = <ToolCall>[];
+        if (isSafe(calls[i])) {
+          while (i < calls.length && isSafe(calls[i])) {
+            batch.add(calls[i++]);
           }
+        } else {
+          batch.add(calls[i++]);
+        }
+        final results = batch.length == 1
+            ? [await executeOne(batch.single)]
+            : await Future.wait(batch.map(executeOne));
+        var cancelled = false;
+        for (final r in results) {
+          if (r.cancelled) cancelled = true;
           if (r.message != null) messages.add(r.message!);
           if (r.askedUserOk) askedUser = true;
         }
+        if (cancelled) break;
       }
 
       // ask_user kamyab — sawal user ke saamne hai, turn yahin khatam.
@@ -760,6 +1070,30 @@ class AgentLoop {
       }
     }
 
+    // Auto-continue: maxSteps khatam hon lekin kaam jaari tha to
+    // ek aur chunk do (kul 4 chunk), taake agent beech me na ruke.
+    // Har chunk par model ko progress note milta hai.
+    if (stepChunks < 3 && !(isCancelled?.call() ?? false)) {
+      stepChunks++;
+      messages.add(
+        ChatMessage(
+          role: 'user',
+          content: _remind(
+            '[System: Step limit aa gaya tha lekin kaam jaari hai — '
+            'tumhe aur steps mil gaye hain. Ruko mat, jahan thay '
+            'wahin se jaari rakho. Agar kaam khatam hai to summary do.]',
+          ),
+        ),
+      );
+      // Loop dobara chalao naye chunk ke saath.
+      return run(
+        systemPrompt: effectiveSystemPrompt,
+        history: messages.where((m) => m.role != 'system').toList(),
+        onEvent: onEvent,
+        chunkIndex: stepChunks,
+      );
+    }
+
     // Max steps khatam — hard error ki bajaye model ko aakhri no-tools
     // turn do taake wo summary de sake (OpenCode ka MAX_STEPS_PROMPT).
     var summaryText = lastText;
@@ -767,11 +1101,12 @@ class AgentLoop {
       final summary = await provider.chat(
         model: model,
         messages: [
-          ChatMessage.system(systemPrompt),
+          ChatMessage.system(effectiveSystemPrompt),
           ...messages.where((m) => m.role != 'system'),
           const ChatMessage(
             role: 'user',
-            content: 'Tools are now disabled. You MUST provide a text '
+            content:
+                'Tools are now disabled. You MUST provide a text '
                 'response summarizing the work done so far, what is still '
                 'left, and what the user should do next. Do not call any tools.',
           ),
@@ -794,5 +1129,30 @@ class AgentLoop {
       estimatedInputTokens: inTokens,
       estimatedOutputTokens: outTokens,
     );
+  }
+}
+
+/// Kis tool ke kaun se files snapshot hon — sirf file tools ke
+/// maloom target. run_command ka asar pehle se maloom nahi hota.
+List<String> _checkpointTargets(String toolName, Map<String, Object?> args) {
+  switch (toolName) {
+    case 'write_file':
+    case 'edit_file':
+      final path = args['path']?.toString() ?? '';
+      return path.isEmpty ? const [] : [path];
+    case 'apply_patch':
+      final patch = args['patch']?.toString() ?? '';
+      final paths = <String>{};
+      for (final line in patch.split('\n')) {
+        if (line.startsWith('+++ ') || line.startsWith('--- ')) {
+          var p = line.substring(4).trim();
+          if (p == '/dev/null') continue;
+          if (p.startsWith('a/') || p.startsWith('b/')) p = p.substring(2);
+          if (p.isNotEmpty) paths.add(p);
+        }
+      }
+      return paths.toList();
+    default:
+      return const [];
   }
 }

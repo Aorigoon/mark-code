@@ -14,6 +14,10 @@ import '../providers/custom_providers.dart';
 import '../providers/provider.dart';
 import '../skills/skill_loader.dart';
 import '../server/preview_server.dart';
+import 'bash_policy.dart';
+import 'checkpoint.dart';
+import 'extra_tools.dart';
+import 'lsp_tool.dart';
 import 'tool.dart';
 
 String _resolve(ToolContext ctx, String path) {
@@ -100,6 +104,9 @@ Map<String, Object?> _strProp(String desc) => {
 /// File parho (poori ya lines ki range).
 class ReadFileTool extends Tool {
   @override
+  bool get isReadOnly => true;
+
+  @override
   ToolDefinition get definition => ToolDefinition(
     name: 'read_file',
     description:
@@ -153,6 +160,9 @@ class ReadFileTool extends Tool {
 /// Nayi file likho ya poori file overwrite karo.
 class WriteFileTool extends Tool {
   @override
+  bool get mutatesWorkspace => true;
+
+  @override
   ToolDefinition get definition => ToolDefinition(
     name: 'write_file',
     description:
@@ -186,6 +196,9 @@ class WriteFileTool extends Tool {
 /// File me exact text badlo (surgical edit).
 class EditFileTool extends Tool {
   @override
+  bool get mutatesWorkspace => true;
+
+  @override
   ToolDefinition get definition => ToolDefinition(
     name: 'edit_file',
     description:
@@ -215,7 +228,9 @@ class EditFileTool extends Tool {
       final oldText = args['old_text'] as String;
       final newText = args['new_text'] as String;
       if (oldText.isEmpty) {
-        return const ToolResult.fail('old_text khaali hai — kuch badalna hai to wo text do.');
+        return const ToolResult.fail(
+          'old_text khaali hai — kuch badalna hai to wo text do.',
+        );
       }
       final count = oldText.allMatches(content).length;
       if (count == 0) {
@@ -280,6 +295,9 @@ class EditFileTool extends Tool {
 /// Directory ki listing.
 class ListFilesTool extends Tool {
   @override
+  bool get isReadOnly => true;
+
+  @override
   ToolDefinition get definition => ToolDefinition(
     name: 'list_files',
     description:
@@ -322,6 +340,9 @@ class ListFilesTool extends Tool {
 
 /// Workspace me text dhoondo (grep jaisa).
 class SearchTextTool extends Tool {
+  @override
+  bool get isReadOnly => true;
+
   static const _skipDirs = {
     '.git',
     '.dart_tool',
@@ -395,7 +416,10 @@ class SearchTextTool extends Tool {
           if (!await root.exists()) {
             return ToolResult.fail('Directory nahi mili: $scope');
           }
-          await for (final e in root.list(recursive: true, followLinks: false)) {
+          await for (final e in root.list(
+            recursive: true,
+            followLinks: false,
+          )) {
             if (hits.length >= maxResults) break;
             if (e is! File) continue;
             if (e.path.split('/').any(_skipDirs.contains)) continue;
@@ -422,6 +446,9 @@ class SearchTextTool extends Tool {
 /// Shell command chalao (workspace ke andar).
 class RunCommandTool extends Tool {
   @override
+  bool get mutatesWorkspace => true;
+
+  @override
   ToolDefinition get definition => ToolDefinition(
     name: 'run_command',
     description:
@@ -442,11 +469,15 @@ class RunCommandTool extends Tool {
   @override
   Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
     final command = args['command'] as String;
-    const blocked = ['rm -rf /', 'rm -rf ~', 'mkfs', 'dd if='];
-    for (final b in blocked) {
-      if (command.contains(b)) {
-        return ToolResult.fail('Ye command allowed nahi: $b');
-      }
+    // Bash policy ki deny list yahan bhi hai (tool seedha bhi chal
+    // sakta hai, sirf loop se nahi). Ask wala hissa loop me hai —
+    // approval wahan user se hoti hai.
+    final verdict = classifyCommand(command);
+    if (verdict.isDenied) {
+      return ToolResult.fail(
+        'Ye command blocked hai (${verdict.reason}). '
+        'Mehfooz tareeqa use karo.',
+      );
     }
     final timeout = Duration(
       seconds: (args['timeout_seconds'] as num?)?.toInt() ?? 120,
@@ -455,11 +486,7 @@ class RunCommandTool extends Tool {
     final cwd = workdir == null || workdir.isEmpty
         ? ctx.workspaceDir
         : _resolve(ctx, workdir);
-    final res = await ctx.runner.run(
-      command,
-      cwd: cwd,
-      timeout: timeout,
-    );
+    final res = await ctx.runner.run(command, cwd: cwd, timeout: timeout);
     final out = StringBuffer();
     if (res.stdout.isNotEmpty) out.writeln(res.stdout);
     if (res.stderr.isNotEmpty) out.writeln('STDERR:\n${res.stderr}');
@@ -475,15 +502,16 @@ class RunCommandTool extends Tool {
 /// Files ko pattern se dhoondo (glob).
 class GlobTool extends Tool {
   @override
+  bool get isReadOnly => true;
+
+  @override
   ToolDefinition get definition => ToolDefinition(
     name: 'glob',
     description:
         'Find files by glob pattern, e.g. "lib/**/*.dart" or "**/pubspec.yaml". Use this (not the shell) to discover files. ** matches any number of directories, * matches within one directory, ? matches one character. Returns at most 100 paths.',
     parameters: {
       'type': 'object',
-      'properties': {
-        'pattern': _strProp('Glob pattern, jaise "**/*.dart".'),
-      },
+      'properties': {'pattern': _strProp('Glob pattern, jaise "**/*.dart".')},
       'required': ['pattern'],
     },
   );
@@ -566,10 +594,8 @@ class TodoTool extends Tool {
 
   @override
   Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
-    final items = (args['items'] as List?)
-            ?.map((e) => e.toString())
-            .toList() ??
-        [];
+    final items =
+        (args['items'] as List?)?.map((e) => e.toString()).toList() ?? [];
     _items = items;
     if (_items.isEmpty) return ToolResult.ok('Plan khaali hai.');
     return ToolResult.ok('Plan:\n${_items.map((i) => '- $i').join('\n')}');
@@ -817,7 +843,9 @@ class BrowserTool extends Tool {
         'text': _strProp(
           'Type karne wala text, click karne wale element ka visible text, ya (handoff) user ko kya karna hai.',
         ),
-        'secret': _strProp('type_secret/capture_secret: secret env var ka naam.'),
+        'secret': _strProp(
+          'type_secret/capture_secret: secret env var ka naam.',
+        ),
         'clipboard': {
           'type': 'boolean',
           'description':
@@ -854,8 +882,7 @@ class BrowserTool extends Tool {
     final timeout = isHandoff
         ? Duration(
             seconds:
-                ((args['seconds'] as num?)?.toInt() ?? 600).clamp(1, 1800) +
-                15,
+                ((args['seconds'] as num?)?.toInt() ?? 600).clamp(1, 1800) + 15,
           )
         : const Duration(seconds: 45);
     final body = Map<String, Object?>.from(args);
@@ -914,7 +941,9 @@ class RequestSecretTool extends Tool {
         'label': _strProp('Box ka chhota title, e.g. "Stripe secret key".'),
         'help': _strProp('User ko kahan milega — ek line.'),
         'app': _strProp('Service ka display name, e.g. "YouTube".'),
-        'domain': _strProp('Service ka domain (logo ke liye), e.g. "youtube.com".'),
+        'domain': _strProp(
+          'Service ka domain (logo ke liye), e.g. "youtube.com".',
+        ),
         'wait_seconds': {
           'type': 'integer',
           'description': 'Kitni der intezar karo (default 900).',
@@ -976,8 +1005,7 @@ class RequestSecretTool extends Tool {
         if (!secretsFile.existsSync()) return false;
         final t = secretsFile.readAsStringSync();
         return names.every(
-          (n) =>
-              t.contains('export $n=') || t.contains('# browser-only $n\n'),
+          (n) => t.contains('export $n=') || t.contains('# browser-only $n\n'),
         );
       } catch (_) {
         return false;
@@ -1052,8 +1080,12 @@ class VerifyPromptTool extends Tool {
           'Page par dikh raha number, bilkul waisa hi (kind number), e.g. "85".',
         ),
         'service': _strProp('Service ka naam, e.g. "Google".'),
-        'domain': _strProp('Service ka domain (logo ke liye), e.g. "google.com".'),
-        'account': _strProp('Page par dikh raha account, e.g. "zain@gmail.com".'),
+        'domain': _strProp(
+          'Service ka domain (logo ke liye), e.g. "google.com".',
+        ),
+        'account': _strProp(
+          'Page par dikh raha account, e.g. "zain@gmail.com".',
+        ),
         'device': _strProp('Page par naam wala phone, e.g. "Galaxy S23".'),
         'wait_seconds': {
           'type': 'integer',
@@ -1072,7 +1104,9 @@ class VerifyPromptTool extends Tool {
     }
     final kind = (args['kind'] as String?)?.trim() ?? '';
     if (!{'number', 'approve', 'code'}.contains(kind)) {
-      return const ToolResult.fail('kind number, approve ya code hona chahiye.');
+      return const ToolResult.fail(
+        'kind number, approve ya code hona chahiye.',
+      );
     }
     final service = (args['service'] as String?)?.trim();
     final domain = (args['domain'] as String?)?.trim();
@@ -1129,8 +1163,7 @@ class ScheduleTaskTool extends Tool {
         'days': {
           'type': 'array',
           'items': {'type': 'string'},
-          'description':
-              'repeat weekly ke weekdays, e.g. ["mon","wed","fri"].',
+          'description': 'repeat weekly ke weekdays, e.g. ["mon","wed","fri"].',
         },
         'project_dir': _strProp(
           'Is project folder me chalao (/root/projects/<name>).',
@@ -1148,14 +1181,17 @@ class ScheduleTaskTool extends Tool {
   Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
     final bridgeDir = ctx.bridgeDir;
     if (bridgeDir == null || bridgeDir.isEmpty) {
-      return const ToolResult.fail('Schedule card is run me available nahi hai.');
+      return const ToolResult.fail(
+        'Schedule card is run me available nahi hai.',
+      );
     }
     final name = (args['name'] as String?)?.trim() ?? '';
     final prompt = (args['prompt'] as String?)?.trim() ?? '';
     if (name.isEmpty || prompt.isEmpty) {
       return const ToolResult.fail('name aur prompt dono chahiye.');
     }
-    final repeat = ((args['repeat'] as String?)?.trim() ?? 'once').toLowerCase();
+    final repeat = ((args['repeat'] as String?)?.trim() ?? 'once')
+        .toLowerCase();
     final at = ((args['at'] as String?) ?? '').trim();
     final inMinutes = (args['in_minutes'] as num?)?.toInt();
     final atOk = RegExp(
@@ -1214,9 +1250,7 @@ class ScheduleTaskTool extends Tool {
     }
     var existing = <String>[];
     try {
-      final mirror = File(
-        '${Directory(bridgeDir).parent.path}/schedules.json',
-      );
+      final mirror = File('${Directory(bridgeDir).parent.path}/schedules.json');
       if (await mirror.exists()) {
         final j = jsonDecode(await mirror.readAsString());
         final tasks = (j as Map)['tasks'] as List?;
@@ -1291,9 +1325,7 @@ class ShowCardTool extends Tool {
         'Show a link card in the chat (like a shared-link preview: picture, title, site). Use it on your own when you made something the user will open: a GitHub repo you created or pushed, a site you deployed, a page or file link. Give just `url`; the app fetches the title, picture and icon itself. Never for status, numbers, or plain text.',
     parameters: {
       'type': 'object',
-      'properties': {
-        'url': _strProp('Dikhane wala link.'),
-      },
+      'properties': {'url': _strProp('Dikhane wala link.')},
       'required': ['url'],
     },
   );
@@ -1366,6 +1398,9 @@ class UiCardTool extends Tool {
 
 /// Wikipedia search + articles (free, koi key nahi).
 class WikipediaTool extends Tool {
+  @override
+  bool get isReadOnly => true;
+
   /// Test stub ke liye override ho sakta hai.
   static String baseUrl = 'https://en.wikipedia.org';
 
@@ -1421,16 +1456,20 @@ class WikipediaTool extends Tool {
         final j = jsonDecode(await _get(uri)) as Map;
         final results = ((j['query'] as Map)['search'] as List);
         if (results.isEmpty) {
-          return ToolResult.ok('Wikipedia par "$query" ke liye kuch nahi mila.');
-        }
-        final lines = results.map((r) {
-          final m = r as Map;
-          final snippet = (m['snippet'] as String).replaceAll(
-            RegExp(r'<[^>]*>'),
-            '',
+          return ToolResult.ok(
+            'Wikipedia par "$query" ke liye kuch nahi mila.',
           );
-          return '- ${m['title']}: $snippet';
-        }).join('\n');
+        }
+        final lines = results
+            .map((r) {
+              final m = r as Map;
+              final snippet = (m['snippet'] as String).replaceAll(
+                RegExp(r'<[^>]*>'),
+                '',
+              );
+              return '- ${m['title']}: $snippet';
+            })
+            .join('\n');
         return ToolResult.ok(lines);
       }
       if (action == 'summary') {
@@ -1495,10 +1534,7 @@ class SetWatchdogTool extends Tool {
           'type': 'integer',
           'description': 'Lambay commands ki had (seconds).',
         },
-        'reset': {
-          'type': 'boolean',
-          'description': 'Defaults par wapas.',
-        },
+        'reset': {'type': 'boolean', 'description': 'Defaults par wapas.'},
       },
     },
   );
@@ -1566,7 +1602,9 @@ class AddProviderTool extends Tool {
       'properties': {
         'id': _strProp("Lowercase kebab id, e.g. 'modal-qwen'."),
         'name': _strProp('Display name, e.g. "Modal Qwen".'),
-        'baseUrl': _strProp('OpenAI-compatible base URL, e.g. "https://.../v1".'),
+        'baseUrl': _strProp(
+          'OpenAI-compatible base URL, e.g. "https://.../v1".',
+        ),
         'api_key': _strProp('Literal key, ya "{secret:ENV_NAME}".'),
         'models': {
           'type': 'array',
@@ -1674,9 +1712,7 @@ class RestartEngineTool extends Tool {
         'Reload the Mark engine so new providers or config take effect. Use it after add_provider, or when the engine behaves oddly. The reload happens when no chat is busy — the current run finishes first.',
     parameters: {
       'type': 'object',
-      'properties': {
-        'reason': _strProp('Reload kyun chahiye — ek line.'),
-      },
+      'properties': {'reason': _strProp('Reload kyun chahiye — ek line.')},
     },
   );
 
@@ -1698,6 +1734,12 @@ class RestartEngineTool extends Tool {
 /// Subagent (task tool) chalao — focused kaam ke liye alag agent.
 /// Do ya zyada task calls ek step me hon to parallel chalte hain.
 class TaskTool extends Tool {
+  @override
+  bool get isConcurrencySafe => true;
+
+  @override
+  bool get mutatesWorkspace => true;
+
   /// Subagent ka apna chhota loop hai — 10 min kaafi hain.
   @override
   Duration? get timeoutOverride => const Duration(minutes: 10);
@@ -1779,9 +1821,7 @@ class WakeAlarmsTool extends Tool {
     }
     final session = ctx.sessionId;
     if (session == null || session.isEmpty) {
-      return const ToolResult.fail(
-        'No chat id; cannot set alarms.',
-      );
+      return const ToolResult.fail('No chat id; cannot set alarms.');
     }
     final action = ((args['action'] as String?) ?? '').trim();
     if (action != 'set' && action != 'clear') {
@@ -1825,15 +1865,16 @@ class WakeAlarmsTool extends Tool {
 /// (naya reusable tool banao), mark-clean (workspace saaf karo).
 class UseSkillTool extends Tool {
   @override
+  bool get isReadOnly => true;
+
+  @override
   ToolDefinition get definition => ToolDefinition(
     name: 'use_skill',
     description:
         'Read a skill\'s full instructions (SKILL.md) and follow them. Skills are reusable know-how: youtube (video workflow), tool-maker (make a new reusable tool), mark-clean (clean up the workspace). Call this before doing work a skill covers — do not guess the workflow.',
     parameters: {
       'type': 'object',
-      'properties': {
-        'name': _strProp('Skill ka naam, e.g. "youtube".'),
-      },
+      'properties': {'name': _strProp('Skill ka naam, e.g. "youtube".')},
       'required': ['name'],
     },
   );
@@ -1874,6 +1915,9 @@ class UseSkillTool extends Tool {
 /// packs) delete nahi hote aur un ke naam dobara nahi liye ja sakte.
 class MarkToolsTool extends Tool {
   @override
+  bool get mutatesWorkspace => true;
+
+  @override
   ToolDefinition get definition => ToolDefinition(
     name: 'mark_tools',
     description:
@@ -1886,7 +1930,9 @@ class MarkToolsTool extends Tool {
         'group': _strProp(
           'list: filter; create: family folder, e.g. youtube, pdf (default my-tools).',
         ),
-        'description': _strProp('create: ek line — kya karta hai aur kab use hota hai.'),
+        'description': _strProp(
+          'create: ek line — kya karta hai aur kab use hota hai.',
+        ),
         'instructions': _strProp(
           'create: TOOL.md body — usage, inputs, outputs, examples.',
         ),
@@ -1895,7 +1941,9 @@ class MarkToolsTool extends Tool {
           'description': 'create: extra files {"script.py": "<code>"}.',
         },
         'skill': _strProp('create: is tool ko manage karne wali skill.'),
-        'made_by': _strProp("create: 'user' jab user ne likha/dictate kiya ho (default ai)."),
+        'made_by': _strProp(
+          "create: 'user' jab user ne likha/dictate kiya ho (default ai).",
+        ),
       },
       'required': ['action'],
     },
@@ -2012,12 +2060,8 @@ class MarkToolsTool extends Tool {
         if (found == null) {
           return ToolResult.fail('No tool "$name". Use list.');
         }
-        final toolMd = await File(
-          '${found['path']}/TOOL.md',
-        ).readAsString();
-        return ToolResult.ok(
-          jsonEncode({...found, 'tool_md': toolMd}),
-        );
+        final toolMd = await File('${found['path']}/TOOL.md').readAsString();
+        return ToolResult.ok(jsonEncode({...found, 'tool_md': toolMd}));
       }
       if (action == 'delete') {
         if (found == null) {
@@ -2027,9 +2071,7 @@ class MarkToolsTool extends Tool {
           return const ToolResult.fail("Built-in tools can't be deleted.");
         }
         await Directory(found['path'] as String).delete(recursive: true);
-        return ToolResult.ok(
-          jsonEncode({'ok': true, 'deleted': name}),
-        );
+        return ToolResult.ok(jsonEncode({'ok': true, 'deleted': name}));
       }
       if (action == 'create') {
         final builtins = await _builtin(root);
@@ -2091,9 +2133,7 @@ class MarkToolsTool extends Tool {
             if (await sk.exists()) {
               final text = await sk.readAsString();
               if (!text.contains('`$name`') &&
-                  !text.contains(
-                    'mark_tools` action `list` with group',
-                  )) {
+                  !text.contains('mark_tools` action `list` with group')) {
                 final section = text.contains('## Tools (mark_tools)')
                     ? ''
                     : '\n\n## Tools (mark_tools)\nRead each with `mark_tools` action `read` before use.\n';
@@ -2133,6 +2173,9 @@ class MarkToolsTool extends Tool {
 /// engine reload ke baad use hota hai. Built-in modes (chat, plan...)
 /// override nahi hote.
 class CreateAgentTool extends Tool {
+  @override
+  bool get mutatesWorkspace => true;
+
   @override
   ToolDefinition get definition => ToolDefinition(
     name: 'create_agent',
@@ -2187,9 +2230,7 @@ class CreateAgentTool extends Tool {
       'checker',
     };
     if (builtIns.contains(name)) {
-      return ToolResult.fail(
-        '"$name" built-in agent hai — doosra naam chuno.',
-      );
+      return ToolResult.fail('"$name" built-in agent hai — doosra naam chuno.');
     }
     final description = ((args['description'] as String?) ?? '').trim();
     final instructions = ((args['instructions'] as String?) ?? '').trim();
@@ -2229,10 +2270,13 @@ class CreateAgentTool extends Tool {
 /// request_secret se, phir `{secret:ENV_NAME}` values me.
 class AddMcpTool extends Tool {
   @override
+  bool get mutatesWorkspace => true;
+
+  @override
   ToolDefinition get definition => ToolDefinition(
     name: 'add_mcp',
     description:
-        'Add an MCP server for every chat. Local: type \'local\' + `command`. Remote: type \'remote\' + `url` (+ `headers`). Keys: request_secret first, then `{secret:ENV_NAME}` in `environment`/`headers` values. Note: local (stdio) servers are saved but cannot run on the phone (no node) — prefer remote servers.',
+        'Add an MCP server for every chat. Local: type \'local\' + `command` (runs inside the proot Linux, e.g. "npx -y @modelcontextprotocol/server-filesystem /root/projects"). Remote: type \'remote\' + `url` (+ `headers`); OAuth servers log in via browser when authenticated. Keys: request_secret first, then `{secret:ENV_NAME}` in `environment`/`headers` values — only the reference is saved to config, the value stays in secure storage. Never paste a raw key into headers/environment.',
     parameters: {
       'type': 'object',
       'properties': {
@@ -2246,7 +2290,8 @@ class AddMcpTool extends Tool {
         },
         'headers': {
           'type': 'object',
-          'description': 'Remote: HTTP headers (values me {secret:NAME} chalega).',
+          'description':
+              'Remote: HTTP headers (values me {secret:NAME} chalega).',
         },
       },
       'required': ['name', 'type'],
@@ -2269,24 +2314,28 @@ class AddMcpTool extends Tool {
     if (type != 'local' && type != 'remote') {
       return const ToolResult.fail('type local ya remote hona chahiye.');
     }
-    // {secret:NAME} values resolve karo — na mile to fail (pehle
-    // request_secret se save karwana hoga).
+    // {secret:NAME} sirf check karo ke secret save hai — config me
+    // value NAHI, sirf {env:NAME} reference likha jata hai (asal
+    // value secure storage me rehti hai, connect par resolve hoti
+    // hai). Pehle yahan value resolve karke plaintext config me
+    // likhi jati thi — wahi security bug tha.
     Future<Map<String, String>?> resolve(Map? values) async {
       if (values == null) return null;
       final out = <String, String>{};
       final missing = <String>{};
       for (final e in values.entries) {
         var v = e.value.toString();
-        final m = RegExp(r'\{secret:([A-Za-z0-9_]+)\}').firstMatch(v);
-        if (m != null) {
+        for (final m in RegExp(
+          r'\{(?:secret|env):([A-Za-z0-9_]+)\}',
+        ).allMatches(v)) {
           final envName = m.group(1)!;
           final secret = await ctx.getSecret?.call(envName);
-          if (secret == null || secret.isEmpty) {
-            missing.add(envName);
-          } else {
-            v = v.replaceAll(m.group(0)!, secret);
-          }
+          if (secret == null || secret.isEmpty) missing.add(envName);
         }
+        v = v.replaceAllMapped(
+          RegExp(r'\{secret:([A-Za-z0-9_]+)\}'),
+          (m) => '{env:${m.group(1)}}',
+        );
         out[e.key.toString()] = v;
       }
       if (missing.isNotEmpty) {
@@ -2339,8 +2388,8 @@ class AddMcpTool extends Tool {
         'server': name,
         'type': type,
         'note': type == 'local'
-            ? 'Saved, lekin local servers phone par run nahi hote (node nahi hai). Remote server use karo.'
-            : 'Saved — engine reload hote hi is ke tools available ho jayenge.',
+            ? 'Saved — engine reload par server proot Linux ke andar start hoga (command wahan install hona chahiye, jaise node/npx/python).'
+            : 'Saved — engine reload hote hi is ke tools available ho jayenge. OAuth chahiye ho to server needs_auth dikhega, phir authenticate karna hoga.',
       }),
     );
   }
@@ -2360,7 +2409,9 @@ class GenerateImageTool extends Tool {
       'type': 'object',
       'properties': {
         'prompt': _strProp('Tafseeli image prompt.'),
-        'aspect_ratio': _strProp('1:1 / 3:4 / 4:3 / 9:16 / 16:9 (default 1:1).'),
+        'aspect_ratio': _strProp(
+          '1:1 / 3:4 / 4:3 / 9:16 / 16:9 (default 1:1).',
+        ),
       },
       'required': ['prompt'],
     },
@@ -2384,9 +2435,7 @@ class GenerateImageTool extends Tool {
     final client = HttpClient();
     try {
       final req = await client.postUrl(
-        Uri.parse(
-          '$baseUrl/v1beta/models/imagen-4.0-generate-001:predict',
-        ),
+        Uri.parse('$baseUrl/v1beta/models/imagen-4.0-generate-001:predict'),
       );
       req.headers.contentType = ContentType.json;
       req.headers.set('x-goog-api-key', key);
@@ -2456,7 +2505,9 @@ class GenerateVideoTool extends Tool {
     parameters: {
       'type': 'object',
       'properties': {
-        'prompt': _strProp('Tafseeli video prompt (kya dikhe, camera kaisa ho).'),
+        'prompt': _strProp(
+          'Tafseeli video prompt (kya dikhe, camera kaisa ho).',
+        ),
         'aspect_ratio': _strProp('16:9 / 9:16 (default 16:9).'),
       },
       'required': ['prompt'],
@@ -2559,9 +2610,7 @@ class GenerateVideoTool extends Tool {
         const Duration(minutes: 5),
       );
       if (videoRes.statusCode != 200) {
-        return ToolResult.fail(
-          'Video download fail (${videoRes.statusCode}).',
-        );
+        return ToolResult.fail('Video download fail (${videoRes.statusCode}).');
       }
       final bytes = <int>[];
       await for (final chunk in videoRes) {
@@ -2620,6 +2669,13 @@ List<Tool> defaultTools() => [
   GenerateImageTool(),
   GenerateVideoTool(),
   RunCommandTool(),
+  ApplyPatchTool(),
+  LspTool(),
+  CodesearchTool(),
+  WebFetchTool(),
+  WebSearchTool(),
+  SelectModelTool(),
+  CheckpointTool(),
 ];
 
 /// Subagents ko milne wale tools — interactive (user se poochhne wale)
@@ -2638,6 +2694,7 @@ List<Tool> subagentTools() {
     'add_mcp',
     'create_agent',
     'restart_engine',
+    'select_model',
     'set_watchdog',
     'send_file',
     'show_card',
@@ -2645,6 +2702,7 @@ List<Tool> subagentTools() {
     'mark_tools',
     'generate_image',
     'generate_video',
+    'checkpoint', // undo sirf main agent/user ka haq hai
   };
   return defaultTools()
       .where((t) => !blocked.contains(t.definition.name))

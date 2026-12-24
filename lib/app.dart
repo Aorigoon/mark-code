@@ -4,9 +4,7 @@ import 'package:flutter/services.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_controller.dart';
 import 'core/theme/ui_style.dart';
-import 'features/auth/auth_gate.dart';
 import 'features/shell/bootstrap_gate.dart';
-import 'features/onboarding/onboarding_gate.dart';
 import 'features/shell/home_shell.dart';
 import 'features/splash/splash_screen.dart';
 
@@ -81,7 +79,9 @@ class _TermooxAppState extends State<TermooxApp> with WidgetsBindingObserver {
           ),
         );
       },
-      home: const SplashGate(child: AuthGate(child: OnboardingGate(child: BootstrapGate(child: HomeShell())))),
+      // No login screen (Zain, 24 Dec): the app opens straight on the main
+      // screen. BootstrapGate still prepares the Linux workspace once.
+      home: const SplashGate(child: BootstrapGate(child: HomeShell())),
     );
   }
 }

@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -15,7 +18,9 @@ class BootstrapGate extends StatefulWidget {
 }
 
 class _BootstrapGateState extends State<BootstrapGate> {
-  bool _ready = BootstrapService.current != null;
+  // The proot/rootfs bootstrap is Android-only. On desktop the host is
+  // already Linux, so open straight on the main screen.
+  bool _ready = BootstrapService.current != null || kIsWeb || !Platform.isAndroid;
   String? _error;
 
   @override

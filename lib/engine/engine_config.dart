@@ -69,28 +69,27 @@ class EngineConfig {
 
   /// Key shaamil NAHI hoti — jaan-boojh kar.
   Map<String, Object?> toJson() => {
-        'providerId': providerId,
-        'model': model,
-        'smallModel': smallModel,
-        'maxSteps': maxSteps,
-        'maxVerifyAttempts': maxVerifyAttempts,
-        'contextBudgetTokens': contextBudgetTokens,
-        'temperature': temperature,
-        'workspaceDir': workspaceDir,
-        'designSystem': designSystem,
-      };
+    'providerId': providerId,
+    'model': model,
+    'smallModel': smallModel,
+    'maxSteps': maxSteps,
+    'maxVerifyAttempts': maxVerifyAttempts,
+    'contextBudgetTokens': contextBudgetTokens,
+    'temperature': temperature,
+    'workspaceDir': workspaceDir,
+    'designSystem': designSystem,
+  };
 
   factory EngineConfig.fromJson(Map<String, Object?> json) => EngineConfig(
-        providerId: json['providerId'] as String? ?? 'openrouter',
-        model: json['model'] as String? ?? 'openrouter/free',
-        smallModel: json['smallModel'] as String?,
-        maxSteps: (json['maxSteps'] as num?)?.toInt() ?? 25,
-        maxVerifyAttempts:
-            (json['maxVerifyAttempts'] as num?)?.toInt() ?? 3,
-        contextBudgetTokens:
-            (json['contextBudgetTokens'] as num?)?.toInt() ?? 100000,
-        temperature: (json['temperature'] as num?)?.toDouble() ?? 0.2,
-        workspaceDir: json['workspaceDir'] as String? ?? '',
-        designSystem: json['designSystem'] as String? ?? 'astryx',
-      );
+    providerId: json['providerId'] as String? ?? 'openrouter',
+    model: json['model'] as String? ?? 'openrouter/free',
+    smallModel: json['smallModel'] as String?,
+    maxSteps: (json['maxSteps'] as num?)?.toInt() ?? 25,
+    maxVerifyAttempts: (json['maxVerifyAttempts'] as num?)?.toInt() ?? 3,
+    contextBudgetTokens:
+        (json['contextBudgetTokens'] as num?)?.toInt() ?? 100000,
+    temperature: (json['temperature'] as num?)?.toDouble() ?? 0.2,
+    workspaceDir: json['workspaceDir'] as String? ?? '',
+    designSystem: json['designSystem'] as String? ?? 'astryx',
+  );
 }

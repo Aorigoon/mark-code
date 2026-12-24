@@ -46,10 +46,7 @@ class PreviewServer {
   static Future<void> _serve(HttpRequest req, String rootPath) async {
     final res = req.response;
     try {
-      final resolved = resolve(
-        rootPath,
-        Uri.decodeComponent(req.uri.path),
-      );
+      final resolved = resolve(rootPath, Uri.decodeComponent(req.uri.path));
       if (resolved == null) {
         res.statusCode = 403;
         await res.close();

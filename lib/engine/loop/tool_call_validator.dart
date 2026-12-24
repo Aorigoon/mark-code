@@ -15,12 +15,8 @@ class ValidationResult {
   final List<String> errors;
   final Map<String, Object?>? args;
 
-  const ValidationResult.valid(this.args)
-      : valid = true,
-        errors = const [];
-  const ValidationResult.invalid(this.errors)
-      : valid = false,
-        args = null;
+  const ValidationResult.valid(this.args) : valid = true, errors = const [];
+  const ValidationResult.invalid(this.errors) : valid = false, args = null;
 
   /// Model ko wapas bhejne wala repair message.
   String get repairHint {
@@ -48,9 +44,9 @@ class ToolCallValidator {
     try {
       final decoded = jsonDecode(call.argumentsJson);
       if (decoded is! Map<String, Object?>) {
-        return const ValidationResult.invalid(
-          ['Arguments ek JSON object hone chahiye.'],
-        );
+        return const ValidationResult.invalid([
+          'Arguments ek JSON object hone chahiye.',
+        ]);
       }
       args = decoded;
     } catch (e) {
@@ -103,9 +99,7 @@ class ToolCallValidator {
   /// Path workspace ke andar hai ya bahar — `..` traversal rokti hai.
   static bool isPathInsideWorkspace(String workspaceDir, String path) {
     final w = _normalize(workspaceDir);
-    final p = _normalize(
-      path.startsWith('/') ? path : '$w/$path',
-    );
+    final p = _normalize(path.startsWith('/') ? path : '$w/$path');
     return p == w || p.startsWith('$w/');
   }
 

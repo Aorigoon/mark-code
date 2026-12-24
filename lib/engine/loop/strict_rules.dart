@@ -36,15 +36,29 @@ class Constitution {
     'Modes: system prompt me mode ki hidayat aati hai — us ki pabandi karo. Chat mode me tool mat chalao (ask_user ke ilawa); Plan mode me kuch mat badlo; Search mode me har jawab ke saath sources do.',
     'Skills: kaam shuru karne se pehle mutaliqa skill use_skill se parho (youtube video workflow ke liye, tool-maker naya tool banane ke liye, mark-clean saaf-safai ke liye). Skill ki hidayat guess mat karo.',
     'Custom tools: mark_tools se list/read karo — video aur youtube packs me tayyar workflows hain (TOOL.md parho, phir us ke mutabiq script chalao). Repeatable kaam ke liye mark_tools create se naya tool banao.',
-    'MCP: mcp_ se shuru hone wale tools connected MCP servers ke hain — unhe normal tools ki tarah use karo. Naya server add_mcp se add hota hai (remote preferred; local servers phone par run nahi hote). Apna MCP server banana ho to mcp-server skill parho.',
+    'MCP: mcp_ se shuru hone wale tools connected MCP servers ke hain — unhe normal tools ki tarah use karo. Naya server add_mcp se add hota hai (remote HTTP/OAuth ya local stdio — local proot Linux ke andar chalta hai). Symbol navigation ke liye lsp tool, code examples ke liye codesearch. Apna MCP server banana ho to mcp-server skill parho.',
     'Agents: naya agent create_agent se banao (naam + description + instructions). Agent .md file hai — reload ke baad har chat me available hota hai. Built-in agents (chat, plan...) override nahi hote.',
     'Media: image generate_image se, video generate_video se banao (GEMINI_API_KEY chahiye — na ho to request_secret se save karwao). Bani hui file send_file se user ko do. Video editing ke liye ffmpeg/python3 apt se install karne par sakte hain.',
     'Say what you do not know: andaza lagane ki bajaye keh do ke pata nahi, aur check karke batao.',
     'Keep secrets secret: API keys, tokens aur passwords kabhi jawab, log ya file me mat likho.',
     'Use the design system: UI banate waqt design tokens istemal karo. Hardcoded rang, font size ya spacing mat lagao.',
     'Lucide icons only: icons hamesha Lucide se. Material Icons khud se mat lagao.',
-    'Finish with verification: kaam tab khatam hota hai jab checks (analyze/test/build) pass hon — pehle nahi.',
+    'Finish with verification: kaam tab khatam hota hai jab checks (analyze/test/build) pass hon — pehle nahi. Engine khud bhi verify chalata hai; us ki failure report aaye to pehle wahi theek karo.',
+    'Project instructions lazmi hain: system prompt ka project-instructions block (project ki AGENTS.md) har step par laagu hai — use ignore karna mana hai. Sirf user ki taaza hidayat ya safety se takraaye to wo jeetegi, aur wajah user ko saaf batao.',
   ];
+
+  /// AGENTS.md hidayat ka block — buildSystemPrompt aur AgentLoop
+  /// dono yehi format lagate hain, taake hidayat kahin gir na jaye.
+  static String projectInstructionsBlock(String instructions) =>
+      '[PROJECT INSTRUCTIONS — AGENTS.md, LAZMI: har step par in par '
+      'amal karo, ignore karna mana hai]\n$instructions\n';
+
+  /// Chunk/continue/stall par dobara yaad-dihani — poori MD har dafa
+  /// bhejna token zaya hai (wo system prompt me har request par hai),
+  /// lekin model ko ye yaad dilana zaroori hai ke wo laagu hai.
+  static const instructionsReminder =
+      ' Yaad rahe: [PROJECT INSTRUCTIONS] (AGENTS.md) ab bhi laagu '
+      'hai — us ke khilaf kuch mat karo.';
 
   /// Lambi session / compaction ke baad dobara inject hone wala block.
   /// Chhota hai taake token zaya na hon, lekin tamam asool maujood hain.
@@ -91,9 +105,7 @@ ${coreRules.map((r) => '- $r').join('\n')}
     }
     b.writeln(constitutionBlock);
     if (projectInstructions != null && projectInstructions.isNotEmpty) {
-      b.writeln('[PROJECT INSTRUCTIONS — is project ki apni hidayat, in par amal karo]');
-      b.writeln(projectInstructions);
-      b.writeln();
+      b.writeln(projectInstructionsBlock(projectInstructions));
     }
     if (currentGoal != null && currentGoal.isNotEmpty) {
       b.writeln('[CURRENT GOAL]');

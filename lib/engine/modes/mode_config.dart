@@ -36,28 +36,87 @@ class ModeConfig {
 
   /// Built-in modes/agents (GET /agent ke liye): naam, description, mode.
   static const builtInAgents = [
-    ('chat', 'Chat mode. Talks with the user only and never runs tools.', 'primary'),
-    ('search', 'Deep search mode. Researches the web deeply and answers with cited sources.', 'primary'),
-    ('app-dev', 'Develop apps mode. Plans, builds, runs and fixes apps.', 'primary'),
-    ('media', 'Media generation mode. Makes short videos, explainers, voiceovers and images, rendered on the phone.', 'primary'),
-    ('website', 'Build website mode. Plans, builds and previews websites.', 'primary'),
+    (
+      'chat',
+      'Chat mode. Talks with the user only and never runs tools.',
+      'primary',
+    ),
+    (
+      'search',
+      'Deep search mode. Researches the web deeply and answers with cited sources.',
+      'primary',
+    ),
+    (
+      'app-dev',
+      'Develop apps mode. Plans, builds, runs and fixes apps.',
+      'primary',
+    ),
+    (
+      'media',
+      'Media generation mode. Makes short videos, explainers, voiceovers and images, rendered on the phone.',
+      'primary',
+    ),
+    (
+      'website',
+      'Build website mode. Plans, builds and previews websites.',
+      'primary',
+    ),
     ('plan', 'Plan mode. Writes a plan first, changes nothing.', 'primary'),
-    ('wikipedia', 'Researches any topic on Wikipedia and answers with links.', 'all'),
-    ('reviewer', 'Reviews code for bugs, bad patterns and risky changes. Reads only, never edits.', 'all'),
-    ('debugger', 'Finds the root cause of an error or crash and fixes it.', 'all'),
+    (
+      'wikipedia',
+      'Researches any topic on Wikipedia and answers with links.',
+      'all',
+    ),
+    (
+      'reviewer',
+      'Reviews code for bugs, bad patterns and risky changes. Reads only, never edits.',
+      'all',
+    ),
+    (
+      'debugger',
+      'Finds the root cause of an error or crash and fixes it.',
+      'all',
+    ),
     ('tester', 'Writes and runs automated tests until they pass.', 'all'),
-    ('designer', 'Improves the look and feel of apps and websites: layout, colours, spacing and type.', 'all'),
-    ('writer', 'Writes READMEs, docs, emails, posts and other text in a clear voice.', 'all'),
-    ('translator', 'Translates between Urdu, English and other languages, keeping meaning and tone.', 'all'),
-    ('teacher', 'Teaches a topic step by step with simple examples and small quizzes.', 'all'),
-    ('security', 'Audits a project for leaked keys, unsafe code and vulnerable packages. Reads only.', 'all'),
-    ('loop', 'Loop mode. Works on a goal, has a separate checker test it, fixes what failed and repeats until every check passes.', 'all'),
-    ('checker', 'Strict checker for Loop mode. Tests a result against checks and answers PASS or FAIL for each, with evidence.', 'subagent'),
+    (
+      'designer',
+      'Improves the look and feel of apps and websites: layout, colours, spacing and type.',
+      'all',
+    ),
+    (
+      'writer',
+      'Writes READMEs, docs, emails, posts and other text in a clear voice.',
+      'all',
+    ),
+    (
+      'translator',
+      'Translates between Urdu, English and other languages, keeping meaning and tone.',
+      'all',
+    ),
+    (
+      'teacher',
+      'Teaches a topic step by step with simple examples and small quizzes.',
+      'all',
+    ),
+    (
+      'security',
+      'Audits a project for leaked keys, unsafe code and vulnerable packages. Reads only.',
+      'all',
+    ),
+    (
+      'loop',
+      'Loop mode. Works on a goal, has a separate checker test it, fixes what failed and repeats until every check passes.',
+      'all',
+    ),
+    (
+      'checker',
+      'Strict checker for Loop mode. Tests a result against checks and answers PASS or FAIL for each, with evidence.',
+      'subagent',
+    ),
   ];
 
   /// Naam built-in hai ya custom agent ho sakta hai.
-  static bool isBuiltIn(String name) =>
-      builtInAgents.any((a) => a.$1 == name);
+  static bool isBuiltIn(String name) => builtInAgents.any((a) => a.$1 == name);
 
   static const _readOnly = {
     'read_file',
@@ -207,8 +266,7 @@ class ModeConfig {
         }
         // auto (null) ya unknown agent — poora agent.
         return const ModeConfig(
-          prompt:
-              'Agent mode: kaam end-to-end karo — plan, implement, verify.',
+          prompt: 'Agent mode: kaam end-to-end karo — plan, implement, verify.',
         );
     }
   }

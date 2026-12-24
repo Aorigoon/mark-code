@@ -16,6 +16,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../engine/engine_config.dart';
 import '../engine/server/compat_server.dart';
@@ -44,6 +45,30 @@ extension EngineChoiceLabel on EngineChoice {
 /// Dono engines ka supervisor — UI sirf is se baat karta hai.
 /// OpenCodeServerManager jaisa surface hai, taake maujooda screens
 /// (agent_controller, server_screen, engine_card...) bina badle kaam karein.
+
+/// Shell ke liye ek argument quote karo.
+String _shQuote(String a) => "'${a.replaceAll("'", "'\\''")}'";
+
+/// Lamba chalne wala process proot Linux ke andar (local MCP stdio
+/// servers, LSP servers). Env vars process environment se jate hain —
+/// command line par nahi, taake secrets ps me na dikhen.
+Future<Process> _prootProcess(
+  List<String> command, {
+  String? cwd,
+  Map<String, String>? env,
+}) async {
+  final linuxEnv = await BootstrapService.bootstrap();
+  final quoted = command.map(_shQuote).join(' ');
+  final full = (cwd == null || cwd.isEmpty)
+      ? 'exec $quoted'
+      : 'cd ${_shQuote(cwd)} && exec $quoted';
+  return ProotRunner.start(linuxEnv, full, extraEnv: env);
+}
+
+/// MCP OAuth token ka SecretStore naam.
+String _mcpOAuthSecretName(String server) =>
+    'MCP_OAUTH_${server.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9_]'), '_')}';
+
 class EngineSupervisor extends ChangeNotifier {
   EngineSupervisor._() {
     _oc.addListener(_forwardOc);
@@ -230,6 +255,8 @@ class EngineSupervisor extends ChangeNotifier {
       String? customProvidersPath;
       String? mcpConfigPath;
       String? agentsDir;
+      String? hooksFile;
+      String? pluginsDir;
       try {
         final env = await BootstrapService.bootstrap();
         customProvidersPath = ProotRunner.hostPath(
@@ -240,9 +267,14 @@ class EngineSupervisor extends ChangeNotifier {
           env,
           '/root/.config/opencode/opencode.json',
         );
-        agentsDir = ProotRunner.hostPath(
+        agentsDir = ProotRunner.hostPath(env, '/root/.config/opencode/agents');
+        hooksFile = ProotRunner.hostPath(
           env,
-          '/root/.config/opencode/agents',
+          '/root/.config/opencode/hooks.json',
+        );
+        pluginsDir = ProotRunner.hostPath(
+          env,
+          '/root/.config/opencode/plugins',
         );
       } catch (_) {}
       final server = MarkEngineServer(
@@ -251,6 +283,40 @@ class EngineSupervisor extends ChangeNotifier {
         customProvidersPath: customProvidersPath,
         mcpConfigPath: mcpConfigPath,
         agentsDir: agentsDir,
+        hooksFile: hooksFile,
+        pluginsDir: pluginsDir,
+        // MCP: secrets SecretStore (Keystore) se, local servers proot
+        // ke andar, OAuth browser se + tokens browser-only secrets
+        // (secrets.env me nahi jate).
+        mcpSecretResolver: (name) async {
+          await SecretStore.instance.load();
+          return SecretStore.instance.valueOf(name);
+        },
+        mcpSecretSaver: (name, value) async {
+          await SecretStore.instance.load();
+          await SecretStore.instance.save(name, value);
+        },
+        mcpProcessStarter: (command, environment) =>
+            _prootProcess(command, env: environment),
+        mcpOpenBrowser: (url) async {
+          await launchUrl(url, mode: LaunchMode.externalApplication);
+        },
+        mcpOAuthTokenLoad: (server) async {
+          await SecretStore.instance.load();
+          return SecretStore.instance.valueOf(_mcpOAuthSecretName(server));
+        },
+        mcpOAuthTokenSave: (server, json) async {
+          await SecretStore.instance.load();
+          if (json == null) {
+            await SecretStore.instance.delete(_mcpOAuthSecretName(server));
+          } else {
+            await SecretStore.instance.save(
+              _mcpOAuthSecretName(server),
+              json,
+              browserOnly: true,
+            );
+          }
+        },
         keyProvider: (providerId) async {
           await SecretStore.instance.load();
           return SecretStore.instance.valueOf(
@@ -291,6 +357,8 @@ class EngineSupervisor extends ChangeNotifier {
               await SecretStore.instance.load();
               return SecretStore.instance.valueOf(name);
             },
+            processStarter: (command, {cwd, env}) =>
+                _prootProcess(command, cwd: cwd, env: env),
           );
         },
       );

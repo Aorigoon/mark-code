@@ -61,6 +61,7 @@ class ProviderInfo {
   final String id;
   final String label;
   final String baseUrl;
+
   /// Asal env var names (OpenCode catalog se) — client ko dikhane ke liye.
   final List<String> envVars;
   final AdapterType adapter;
@@ -236,7 +237,8 @@ class ProviderCatalog {
     ProviderInfo(
       id: 'alibaba-token-plan',
       label: 'Alibaba Token Plan',
-      baseUrl: 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1',
+      baseUrl:
+          'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1',
       envVars: ['ALIBABA_TOKEN_PLAN_API_KEY'],
       adapter: AdapterType.openAICompatible,
       keyHint: 'token-plan.ap-southeast-1.maas.aliyuncs.com',
@@ -244,7 +246,8 @@ class ProviderCatalog {
     ProviderInfo(
       id: 'alibaba-token-plan-cn',
       label: 'Alibaba Token Plan (China)',
-      baseUrl: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+      baseUrl:
+          'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
       envVars: ['ALIBABA_TOKEN_PLAN_API_KEY'],
       adapter: AdapterType.openAICompatible,
       keyHint: 'token-plan.cn-beijing.maas.aliyuncs.com',
@@ -253,7 +256,12 @@ class ProviderCatalog {
       id: 'amazon-bedrock',
       label: 'Amazon Bedrock',
       baseUrl: 'https://bedrock-runtime.\${AWS_REGION}.amazonaws.com',
-      envVars: ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION', 'AWS_BEARER_TOKEN_BEDROCK'],
+      envVars: [
+        'AWS_ACCESS_KEY_ID',
+        'AWS_SECRET_ACCESS_KEY',
+        'AWS_REGION',
+        'AWS_BEARER_TOKEN_BEDROCK',
+      ],
       adapter: AdapterType.bedrockNative,
       keyHint: 'AWS_ACCESS_KEY_ID',
       availableNow: false,
@@ -440,8 +448,13 @@ class ProviderCatalog {
     ProviderInfo(
       id: 'cloudflare-ai-gateway',
       label: 'Cloudflare AI Gateway',
-      baseUrl: 'https://api.cloudflare.com/client/v4/accounts/\${CLOUDFLARE_ACCOUNT_ID}/ai/v1',
-      envVars: ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_GATEWAY_ID'],
+      baseUrl:
+          'https://api.cloudflare.com/client/v4/accounts/\${CLOUDFLARE_ACCOUNT_ID}/ai/v1',
+      envVars: [
+        'CLOUDFLARE_API_TOKEN',
+        'CLOUDFLARE_ACCOUNT_ID',
+        'CLOUDFLARE_GATEWAY_ID',
+      ],
       adapter: AdapterType.cloudflareNative,
       keyHint: 'api.cloudflare.com',
       availableNow: false,
@@ -449,7 +462,8 @@ class ProviderCatalog {
     ProviderInfo(
       id: 'cloudflare-workers-ai',
       label: 'Cloudflare Workers AI',
-      baseUrl: 'https://api.cloudflare.com/client/v4/accounts/\${CLOUDFLARE_ACCOUNT_ID}/ai/v1',
+      baseUrl:
+          'https://api.cloudflare.com/client/v4/accounts/\${CLOUDFLARE_ACCOUNT_ID}/ai/v1',
       envVars: ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_KEY'],
       adapter: AdapterType.cloudflareNative,
       keyHint: 'api.cloudflare.com',
@@ -678,7 +692,11 @@ class ProviderCatalog {
       id: 'google',
       label: 'Google',
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-      envVars: ['GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GEMINI_API_KEY'],
+      envVars: [
+        'GOOGLE_API_KEY',
+        'GOOGLE_GENERATIVE_AI_API_KEY',
+        'GEMINI_API_KEY',
+      ],
       adapter: AdapterType.geminiNative,
       keyHint: 'generativelanguage.googleapis.com',
       freeTierNote: 'Free tier bahut tight hai (Flash ~20/day)',
@@ -687,8 +705,13 @@ class ProviderCatalog {
     ProviderInfo(
       id: 'google-vertex',
       label: 'Vertex',
-      baseUrl: 'https://\${GOOGLE_VERTEX_ENDPOINT}/v1beta1/projects/\${GOOGLE_VERTEX_PROJECT}/locations/\${GOOGLE_VERTEX_LOCATION}/publishers/google',
-      envVars: ['GOOGLE_VERTEX_PROJECT', 'GOOGLE_VERTEX_LOCATION', 'GOOGLE_APPLICATION_CREDENTIALS'],
+      baseUrl:
+          'https://\${GOOGLE_VERTEX_ENDPOINT}/v1beta1/projects/\${GOOGLE_VERTEX_PROJECT}/locations/\${GOOGLE_VERTEX_LOCATION}/publishers/google',
+      envVars: [
+        'GOOGLE_VERTEX_PROJECT',
+        'GOOGLE_VERTEX_LOCATION',
+        'GOOGLE_APPLICATION_CREDENTIALS',
+      ],
       adapter: AdapterType.vertexNative,
       keyHint: 'GOOGLE_VERTEX_PROJECT',
       availableNow: false,
@@ -817,7 +840,8 @@ class ProviderCatalog {
     ProviderInfo(
       id: 'infomaniak',
       label: 'Infomaniak',
-      baseUrl: 'https://api.infomaniak.com/2/ai/\${INFOMANIAK_PRODUCT_ID}/openai/v1',
+      baseUrl:
+          'https://api.infomaniak.com/2/ai/\${INFOMANIAK_PRODUCT_ID}/openai/v1',
       envVars: ['INFOMANIAK_API_KEY', 'INFOMANIAK_PRODUCT_ID'],
       adapter: AdapterType.openAICompatible,
       keyHint: 'api.infomaniak.com',
@@ -1261,7 +1285,8 @@ class ProviderCatalog {
     ProviderInfo(
       id: 'oci',
       label: 'OCI Generative AI',
-      baseUrl: 'https://inference.generativeai.us-chicago-1.oci.oraclecloud.com/openai/v1',
+      baseUrl:
+          'https://inference.generativeai.us-chicago-1.oci.oraclecloud.com/openai/v1',
       envVars: ['OCI_GENAI_API_KEY'],
       adapter: AdapterType.openAICompatible,
       keyHint: 'inference.generativeai.us-chicago-1.oci.oraclecloud.com',
@@ -1321,7 +1346,8 @@ class ProviderCatalog {
       envVars: ['OPENROUTER_API_KEY'],
       adapter: AdapterType.openAICompatible,
       keyHint: 'openrouter.ai',
-      freeTierNote: ':free models — 20/min, 50/day (\$10 credits par 1,000/day)',
+      freeTierNote:
+          ':free models — 20/min, 50/day (\$10 credits par 1,000/day)',
     ),
     ProviderInfo(
       id: 'opper',
@@ -1577,7 +1603,8 @@ class ProviderCatalog {
     ProviderInfo(
       id: 'snowflake-cortex',
       label: 'Snowflake Cortex',
-      baseUrl: 'https://\${SNOWFLAKE_ACCOUNT}.snowflakecomputing.com/api/v2/cortex/v1',
+      baseUrl:
+          'https://\${SNOWFLAKE_ACCOUNT}.snowflakecomputing.com/api/v2/cortex/v1',
       envVars: ['SNOWFLAKE_ACCOUNT', 'SNOWFLAKE_CORTEX_PAT'],
       adapter: AdapterType.openAICompatible,
       keyHint: 'SNOWFLAKE_ACCOUNT',
@@ -1586,7 +1613,8 @@ class ProviderCatalog {
     ProviderInfo(
       id: 'stackit',
       label: 'STACKIT',
-      baseUrl: 'https://api.openai-compat.model-serving.eu01.onstackit.cloud/v1',
+      baseUrl:
+          'https://api.openai-compat.model-serving.eu01.onstackit.cloud/v1',
       envVars: ['STACKIT_API_KEY'],
       adapter: AdapterType.openAICompatible,
       keyHint: 'api.openai-compat.model-serving.eu01.onstackit.cloud',
@@ -1707,7 +1735,8 @@ class ProviderCatalog {
     ProviderInfo(
       id: 'thinkingmachines',
       label: 'Thinking Machines',
-      baseUrl: 'https://tinker.thinkingmachines.dev/services/tinker-prod/anthropic/api/v1',
+      baseUrl:
+          'https://tinker.thinkingmachines.dev/services/tinker-prod/anthropic/api/v1',
       envVars: ['TINKER_API_KEY'],
       adapter: AdapterType.anthropicCompatible,
       keyHint: 'tinker.thinkingmachines.dev',

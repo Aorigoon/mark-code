@@ -6,8 +6,21 @@
 /// permission gate lagta hai.
 library;
 
+import 'dart:io';
+
 import '../providers/provider.dart';
 import 'command_runner.dart';
+
+/// Lamba chalne wala process shuru karo (LSP server jaisa) — argv,
+/// guest cwd aur env ke saath. Mobile par app layer proot ke andar
+/// chalati hai; null ho to tool seedha OS process chalata hai
+/// (desktop/tests).
+typedef ToolProcessStarter =
+    Future<Process> Function(
+      List<String> command, {
+      String? cwd,
+      Map<String, String>? env,
+    });
 
 enum ToolPermission {
   /// Bina poochhe chalao.
@@ -70,6 +83,10 @@ class ToolContext {
   /// GEMINI_API_KEY lete hain. Value kabhi tool output me nahi aati.
   final Future<String?> Function(String name)? getSecret;
 
+  /// LSP jaisay lambi umar wale process ke liye starter — mobile par
+  /// proot ke andar chalata hai. Null = seedha OS process.
+  final ToolProcessStarter? processStarter;
+
   const ToolContext({
     required this.workspaceDir,
     this.guestWorkspaceDir,
@@ -82,6 +99,7 @@ class ToolContext {
     this.saveSecret,
     this.subagentRunner,
     this.getSecret,
+    this.processStarter,
   });
 
   ToolContext copyWith({
@@ -95,9 +113,13 @@ class ToolContext {
     Future<bool> Function(String providerId)? isProviderConnected,
     String? sessionId,
     Future<void> Function(String name, String value)? saveSecret,
-    Future<String> Function({required String description, required String prompt})?
+    Future<String> Function({
+      required String description,
+      required String prompt,
+    })?
     subagentRunner,
     Future<String?> Function(String name)? getSecret,
+    ToolProcessStarter? processStarter,
   }) {
     return ToolContext(
       workspaceDir: workspaceDir ?? this.workspaceDir,
@@ -111,6 +133,7 @@ class ToolContext {
       saveSecret: saveSecret ?? this.saveSecret,
       subagentRunner: subagentRunner ?? this.subagentRunner,
       getSecret: getSecret ?? this.getSecret,
+      processStarter: processStarter ?? this.processStarter,
     );
   }
 
@@ -133,6 +156,24 @@ class ToolResult {
 abstract class Tool {
   ToolDefinition get definition;
   String get name => definition.name;
+
+  /// Tool metadata — parallel scheduler isi se faisla karta hai
+  /// (ZCode wala tareeqa: naam ki hardcoded list nahi, har tool
+  /// khud batata hai). Default sab se mehfooz hai: likhne wala,
+  /// sequential. Naya tool metadata na de to wo parallel kabhi
+  /// nahi chalega — galti mehfooz taraf hoti hai.
+
+  /// Sirf parhta hai, kuch badalta nahi.
+  bool get isReadOnly => false;
+
+  /// Doosre concurrency-safe tools ke saath ek hi waqt chal sakta
+  /// hai. Aam tor par read-only = safe; task (subagent) jaisa tool
+  /// likhta bhi hai lekin apne alag context me, is liye safe hai.
+  bool get isConcurrencySafe => isReadOnly;
+
+  /// Workspace badalta hai — done se pehle verify gate aur pehle
+  /// checkpoint snapshot isi par lagta hai.
+  bool get mutatesWorkspace => false;
 
   /// Is tool ke liye timeout override — null ho to loop ka default
   /// (120s) chalta hai. User ke jawab ka intezar karne wale tools

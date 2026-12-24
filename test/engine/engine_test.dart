@@ -1581,39 +1581,42 @@ void main() {
     ToolContext testCtx() =>
         ToolContext(workspaceDir: '/tmp', runner: NativeCommandRunner());
 
-    test('finish:length par loop continue karta hai (dohrae baghair)', () async {
-      final seen = <int, List<ChatMessage>>{};
-      final provider = _ScriptedProvider((call) async* {
-        if (call == 1) {
-          yield const ChatDelta(text: 'pehla hissa ');
-          yield const ChatDelta(finishReason: 'length');
-        } else {
-          yield const ChatDelta(text: 'doosra hissa');
-          yield const ChatDelta(finishReason: 'stop');
-        }
-      }, onCall: (call, messages, _) => seen[call] = List.of(messages));
-      final loop = AgentLoop(
-        provider: provider,
-        model: 'm',
-        tools: const [],
-        toolContext: testCtx(),
-      );
-      final events = <AgentEvent>[];
-      final result = await loop.run(
-        systemPrompt: 'sys',
-        history: const [],
-        onEvent: events.add,
-      );
-      expect(result.finishReason, 'done');
-      // Dono hisse UI events me aane chahiye.
-      final text = events
-          .whereType<AgentTextEvent>()
-          .map((e) => e.text)
-          .join();
-      expect(text, 'pehla hissa doosra hissa');
-      // Doosri call me continue note hona chahiye.
-      expect(seen[2]!.last.content, contains('output token limit'));
-    });
+    test(
+      'finish:length par loop continue karta hai (dohrae baghair)',
+      () async {
+        final seen = <int, List<ChatMessage>>{};
+        final provider = _ScriptedProvider((call) async* {
+          if (call == 1) {
+            yield const ChatDelta(text: 'pehla hissa ');
+            yield const ChatDelta(finishReason: 'length');
+          } else {
+            yield const ChatDelta(text: 'doosra hissa');
+            yield const ChatDelta(finishReason: 'stop');
+          }
+        }, onCall: (call, messages, _) => seen[call] = List.of(messages));
+        final loop = AgentLoop(
+          provider: provider,
+          model: 'm',
+          tools: const [],
+          toolContext: testCtx(),
+        );
+        final events = <AgentEvent>[];
+        final result = await loop.run(
+          systemPrompt: 'sys',
+          history: const [],
+          onEvent: events.add,
+        );
+        expect(result.finishReason, 'done');
+        // Dono hisse UI events me aane chahiye.
+        final text = events
+            .whereType<AgentTextEvent>()
+            .map((e) => e.text)
+            .join();
+        expect(text, 'pehla hissa doosra hissa');
+        // Doosri call me continue note hona chahiye.
+        expect(seen[2]!.last.content, contains('output token limit'));
+      },
+    );
 
     test('maxTokens model limit se fit hota hai', () async {
       int? seenMax;
@@ -1646,10 +1649,7 @@ void main() {
         contextBudgetTokens: 20000,
         maxOutputTokens: 4096,
       );
-      await loop.run(
-        systemPrompt: 'sys',
-        history: [ChatMessage.user(big)],
-      );
+      await loop.run(systemPrompt: 'sys', history: [ChatMessage.user(big)]);
       expect(seenMax, lessThan(4096));
       expect(seenMax, greaterThanOrEqualTo(1024));
     });
@@ -1658,18 +1658,9 @@ void main() {
       expect(AgentLoop.defaultRetryDelay(0, null), const Duration(seconds: 2));
       expect(AgentLoop.defaultRetryDelay(1, null), const Duration(seconds: 4));
       expect(AgentLoop.defaultRetryDelay(2, null), const Duration(seconds: 8));
-      expect(
-        AgentLoop.defaultRetryDelay(3, null),
-        const Duration(seconds: 16),
-      );
-      expect(
-        AgentLoop.defaultRetryDelay(4, null),
-        const Duration(seconds: 30),
-      );
-      expect(
-        AgentLoop.defaultRetryDelay(9, null),
-        const Duration(seconds: 30),
-      );
+      expect(AgentLoop.defaultRetryDelay(3, null), const Duration(seconds: 16));
+      expect(AgentLoop.defaultRetryDelay(4, null), const Duration(seconds: 30));
+      expect(AgentLoop.defaultRetryDelay(9, null), const Duration(seconds: 30));
       expect(
         AgentLoop.defaultRetryDelay(0, const Duration(seconds: 60)),
         const Duration(seconds: 30),
@@ -1724,10 +1715,7 @@ void main() {
       final provider = _ScriptedProvider((call) async* {
         calls = call;
         if (call == 1) {
-          throw const ProviderException(
-            'maximum context length exceeded',
-            400,
-          );
+          throw const ProviderException('maximum context length exceeded', 400);
         }
         yield const ChatDelta(text: 'wapas aa gaya');
       }, onCall: (call, messages, _) => seen[call] = List.of(messages));
@@ -1755,7 +1743,7 @@ void main() {
     ToolContext testCtx() =>
         ToolContext(workspaceDir: '/tmp', runner: NativeCommandRunner());
 
-    test('max steps par aakhri no-tools turn summary deta hai', () async {
+    test('max steps par auto-continue hota hai, agent rukta nahi', () async {
       final provider = _ScriptedProvider((call) async* {
         if (call == 1) {
           yield const ChatDelta(
@@ -1782,7 +1770,8 @@ void main() {
         history: const [],
         onEvent: events.add,
       );
-      expect(result.finishReason, 'max_steps');
+      // Auto-continue: doosre chunk me model ne jawab diya, done.
+      expect(result.finishReason, 'done');
       expect(result.text, 'SUMMARY TEXT');
       expect(
         events.whereType<AgentTextEvent>().map((e) => e.text).join(),
@@ -1792,44 +1781,47 @@ void main() {
   });
 
   group('AgentLoop tool output file', () {
-    test('bara tool output file me save hota hai, path model ko milta hai', () async {
-      final dir = await Directory.systemTemp.createTemp('mark-out-');
-      try {
-        final seen = <int, List<ChatMessage>>{};
-        final provider = _ScriptedProvider((call) async* {
-          if (call == 1) {
-            yield const ChatDelta(
-              toolCall: ToolCall(
-                id: 'c1',
-                name: 'big_tool',
-                argumentsJson: '{}',
-              ),
-            );
-          } else {
-            yield const ChatDelta(text: 'done');
-          }
-        }, onCall: (call, messages, _) => seen[call] = List.of(messages));
-        final loop = AgentLoop(
-          provider: provider,
-          model: 'm',
-          tools: [_BigOutputTool()],
-          toolContext: ToolContext(
-            workspaceDir: dir.path,
-            runner: NativeCommandRunner(),
-          ),
-        );
-        final result = await loop.run(systemPrompt: 'sys', history: const []);
-        expect(result.finishReason, 'done');
-        final toolMsgs = seen[2]!.where((m) => m.role == 'tool').toList();
-        expect(toolMsgs, hasLength(1));
-        expect(toolMsgs.first.content, contains('.mark/tool-output'));
-        final outDir = Directory('${dir.path}/.mark/tool-output');
-        expect(await outDir.exists(), isTrue);
-        expect(await outDir.list().toList(), hasLength(1));
-      } finally {
-        await dir.delete(recursive: true);
-      }
-    });
+    test(
+      'bara tool output file me save hota hai, path model ko milta hai',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('mark-out-');
+        try {
+          final seen = <int, List<ChatMessage>>{};
+          final provider = _ScriptedProvider((call) async* {
+            if (call == 1) {
+              yield const ChatDelta(
+                toolCall: ToolCall(
+                  id: 'c1',
+                  name: 'big_tool',
+                  argumentsJson: '{}',
+                ),
+              );
+            } else {
+              yield const ChatDelta(text: 'done');
+            }
+          }, onCall: (call, messages, _) => seen[call] = List.of(messages));
+          final loop = AgentLoop(
+            provider: provider,
+            model: 'm',
+            tools: [_BigOutputTool()],
+            toolContext: ToolContext(
+              workspaceDir: dir.path,
+              runner: NativeCommandRunner(),
+            ),
+          );
+          final result = await loop.run(systemPrompt: 'sys', history: const []);
+          expect(result.finishReason, 'done');
+          final toolMsgs = seen[2]!.where((m) => m.role == 'tool').toList();
+          expect(toolMsgs, hasLength(1));
+          expect(toolMsgs.first.content, contains('.mark/tool-output'));
+          final outDir = Directory('${dir.path}/.mark/tool-output');
+          expect(await outDir.exists(), isTrue);
+          expect(await outDir.list().toList(), hasLength(1));
+        } finally {
+          await dir.delete(recursive: true);
+        }
+      },
+    );
   });
 
   group('Naye tools (glob/todo/edit/search)', () {
@@ -1850,16 +1842,12 @@ void main() {
       await File('${dir.path}/a/b.dart').writeAsString('b');
       await File('${dir.path}/a/c.txt').writeAsString('c');
       await File('${dir.path}/d.dart').writeAsString('d');
-      final res = await GlobTool().execute(const {
-        'pattern': '**/*.dart',
-      }, ctx);
+      final res = await GlobTool().execute(const {'pattern': '**/*.dart'}, ctx);
       expect(res.ok, isTrue);
       expect(res.output, contains('a/b.dart'));
       expect(res.output, contains('d.dart'));
       expect(res.output, isNot(contains('c.txt')));
-      final res2 = await GlobTool().execute(const {
-        'pattern': 'a/*.dart',
-      }, ctx);
+      final res2 = await GlobTool().execute(const {'pattern': 'a/*.dart'}, ctx);
       expect(res2.output, contains('a/b.dart'));
       expect(res2.output, isNot(contains('d.dart')));
     });
@@ -1935,36 +1923,37 @@ void main() {
     });
 
     test('ask_user khaali sawal par fail hota hai', () async {
-      final res = await AskUserTool().execute({
-        'question': '   ',
-      }, testCtx());
+      final res = await AskUserTool().execute({'question': '   '}, testCtx());
       expect(res.ok, isFalse);
     });
 
-    test('ask_user ke baad loop waiting_user par turn khatam karta hai',
-        () async {
-      var calls = 0;
-      final provider = _ScriptedProvider((call) async* {
-        calls = call;
-        // Pehli call me ask_user, doosri kabhi nahi aani chahiye.
-        yield const ChatDelta(
-          toolCall: ToolCall(
-            id: 'c1',
-            name: 'ask_user',
-            argumentsJson: '{"question":"Platform?","options":[{"label":"web"}]}',
-          ),
+    test(
+      'ask_user ke baad loop waiting_user par turn khatam karta hai',
+      () async {
+        var calls = 0;
+        final provider = _ScriptedProvider((call) async* {
+          calls = call;
+          // Pehli call me ask_user, doosri kabhi nahi aani chahiye.
+          yield const ChatDelta(
+            toolCall: ToolCall(
+              id: 'c1',
+              name: 'ask_user',
+              argumentsJson:
+                  '{"question":"Platform?","options":[{"label":"web"}]}',
+            ),
+          );
+        });
+        final loop = AgentLoop(
+          provider: provider,
+          model: 'm',
+          tools: [AskUserTool()],
+          toolContext: testCtx(),
         );
-      });
-      final loop = AgentLoop(
-        provider: provider,
-        model: 'm',
-        tools: [AskUserTool()],
-        toolContext: testCtx(),
-      );
-      final result = await loop.run(systemPrompt: 'sys', history: const []);
-      expect(result.finishReason, 'waiting_user');
-      expect(calls, 1);
-    });
+        final result = await loop.run(systemPrompt: 'sys', history: const []);
+        expect(result.finishReason, 'waiting_user');
+        expect(calls, 1);
+      },
+    );
 
     test('khaali jawab par loop ek dafa dobara poochhta hai', () async {
       var calls = 0;
@@ -2086,10 +2075,10 @@ void main() {
         runner: NativeCommandRunner(),
         isProviderConnected: (_) async => true,
       );
-      final res = await ConnectProviderTool().execute(
-        {'provider': 'groq', 'reason': 'test'},
-        ctx,
-      );
+      final res = await ConnectProviderTool().execute({
+        'provider': 'groq',
+        'reason': 'test',
+      }, ctx);
       expect(res.ok, isTrue);
       expect(res.output, contains('pehle se connected'));
     });
@@ -2106,9 +2095,7 @@ void main() {
         // User 100ms baad card par Connect dabata hai.
         unawaited(
           Future.delayed(const Duration(milliseconds: 100), () async {
-            await File(
-              '${dir.path}/connect_provider-groq.json',
-            ).writeAsString(
+            await File('${dir.path}/connect_provider-groq.json').writeAsString(
               jsonEncode({
                 'status': 'connected',
                 'ts': DateTime.now().millisecondsSinceEpoch,
@@ -2116,10 +2103,9 @@ void main() {
             );
           }),
         );
-        final res = await ConnectProviderTool().execute(
-          {'provider': 'groq'},
-          ctx,
-        );
+        final res = await ConnectProviderTool().execute({
+          'provider': 'groq',
+        }, ctx);
         expect(res.ok, isTrue);
         expect(res.output, contains('connect ho gaya'));
       } finally {
@@ -2138,9 +2124,7 @@ void main() {
         );
         unawaited(
           Future.delayed(const Duration(milliseconds: 100), () async {
-            await File(
-              '${dir.path}/connect_provider-groq.json',
-            ).writeAsString(
+            await File('${dir.path}/connect_provider-groq.json').writeAsString(
               jsonEncode({
                 'status': 'cancelled',
                 'ts': DateTime.now().millisecondsSinceEpoch,
@@ -2148,10 +2132,9 @@ void main() {
             );
           }),
         );
-        final res = await ConnectProviderTool().execute(
-          {'provider': 'groq'},
-          ctx,
-        );
+        final res = await ConnectProviderTool().execute({
+          'provider': 'groq',
+        }, ctx);
         expect(res.ok, isFalse);
         expect(res.error, contains('cancel'));
       } finally {
@@ -2200,46 +2183,47 @@ void main() {
         runner: NativeCommandRunner(),
         isProviderConnected: (_) async => false,
       );
-      final res = await ConnectProviderTool().execute(
-        {'provider': 'groq'},
-        ctx,
-      );
+      final res = await ConnectProviderTool().execute({
+        'provider': 'groq',
+      }, ctx);
       expect(res.ok, isFalse);
       expect(res.error, contains('Settings'));
     });
 
-    test('tool timeoutOverride loop ke default ko override karta hai',
-        () async {
-      final provider = _ScriptedProvider((call) async* {
-        if (call == 1) {
-          yield const ChatDelta(
-            toolCall: ToolCall(
-              id: 'c1',
-              name: 'slow_timeout_tool',
-              argumentsJson: '{}',
-            ),
-          );
-        } else {
-          yield const ChatDelta(text: 'baad me');
-        }
-      });
-      final loop = AgentLoop(
-        provider: provider,
-        model: 'm',
-        tools: [_SlowTimeoutTool()],
-        toolContext: ToolContext(
-          workspaceDir: '/tmp',
-          runner: NativeCommandRunner(),
-        ),
-      );
-      final sw = Stopwatch()..start();
-      final result = await loop.run(systemPrompt: 'sys', history: const []);
-      sw.stop();
-      // 5s ka tool 1s ke override par timeout hota hai (120s nahi).
-      expect(sw.elapsed.inSeconds, lessThan(5));
-      expect(result.finishReason, 'done');
-      expect(result.text, 'baad me');
-    });
+    test(
+      'tool timeoutOverride loop ke default ko override karta hai',
+      () async {
+        final provider = _ScriptedProvider((call) async* {
+          if (call == 1) {
+            yield const ChatDelta(
+              toolCall: ToolCall(
+                id: 'c1',
+                name: 'slow_timeout_tool',
+                argumentsJson: '{}',
+              ),
+            );
+          } else {
+            yield const ChatDelta(text: 'baad me');
+          }
+        });
+        final loop = AgentLoop(
+          provider: provider,
+          model: 'm',
+          tools: [_SlowTimeoutTool()],
+          toolContext: ToolContext(
+            workspaceDir: '/tmp',
+            runner: NativeCommandRunner(),
+          ),
+        );
+        final sw = Stopwatch()..start();
+        final result = await loop.run(systemPrompt: 'sys', history: const []);
+        sw.stop();
+        // 5s ka tool 1s ke override par timeout hota hai (120s nahi).
+        expect(sw.elapsed.inSeconds, lessThan(5));
+        expect(result.finishReason, 'done');
+        expect(result.text, 'baad me');
+      },
+    );
 
     test('bridgeSlug app ke slug rule jaisa hai', () {
       expect(bridgeSlug('Morning News Summary'), 'morning-news-summary');
@@ -2252,20 +2236,15 @@ void main() {
       final dir = await Directory.systemTemp.createTemp('mark-bridge-');
       try {
         final now = DateTime.now().millisecondsSinceEpoch;
-        await File('${dir.path}/ask_user-test.json').writeAsString(
-          jsonEncode({'status': 'done', 'ts': now}),
-        );
+        await File(
+          '${dir.path}/ask_user-test.json',
+        ).writeAsString(jsonEncode({'status': 'done', 'ts': now}));
         expect(
           await readBridgeAnswer(dir.path, 'ask_user', 'test', now),
           isNotNull,
         );
         expect(
-          await readBridgeAnswer(
-            dir.path,
-            'ask_user',
-            'test',
-            now + 3600000,
-          ),
+          await readBridgeAnswer(dir.path, 'ask_user', 'test', now + 3600000),
           isNull,
         );
         expect(
@@ -2304,8 +2283,7 @@ void main() {
         runner: NativeCommandRunner(),
       );
       expect(
-        (await ShowCardTool().execute({'url': 'https://example.com'}, ctx))
-            .ok,
+        (await ShowCardTool().execute({'url': 'https://example.com'}, ctx)).ok,
         isTrue,
       );
       expect(
@@ -2348,10 +2326,7 @@ void main() {
         expect((j['limits'] as Map)['command_seconds'], 100);
         final reset = await SetWatchdogTool().execute({'reset': true}, ctx);
         expect(reset.ok, isTrue);
-        expect(
-          await File('${root.path}/.mui/watchdog.json').exists(),
-          isFalse,
-        );
+        expect(await File('${root.path}/.mui/watchdog.json').exists(), isFalse);
       } finally {
         await root.delete(recursive: true);
       }
@@ -2383,10 +2358,7 @@ void main() {
           'service': 'Google',
         }, ctx);
         expect(res.ok, isTrue);
-        expect(
-          (jsonDecode(res.output) as Map)['status'],
-          'done',
-        );
+        expect((jsonDecode(res.output) as Map)['status'], 'done');
       } finally {
         await dir.delete(recursive: true);
       }
@@ -2475,9 +2447,9 @@ void main() {
         final bridge = Directory('${root.path}/.mui/bridge')
           ..createSync(recursive: true);
         final mark = Directory('${root.path}/.mark')..createSync();
-        await File('${mark.path}/secrets.env').writeAsString(
-          'export TEST_KEY=xyz\n',
-        );
+        await File(
+          '${mark.path}/secrets.env',
+        ).writeAsString('export TEST_KEY=xyz\n');
         final ctx = ToolContext(
           workspaceDir: '/tmp',
           runner: NativeCommandRunner(),
@@ -2496,8 +2468,7 @@ void main() {
     test('browser tool stub bridge se baat karta hai', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final old = BrowserTool.baseUrl;
-      BrowserTool.baseUrl =
-          'http://${server.address.host}:${server.port}';
+      BrowserTool.baseUrl = 'http://${server.address.host}:${server.port}';
       try {
         server.listen((req) async {
           final body = await utf8.decoder.bind(req).join();
@@ -2512,9 +2483,7 @@ void main() {
           runner: NativeCommandRunner(),
           sessionId: 's-1',
         );
-        final res = await BrowserTool().execute({
-          'action': 'read',
-        }, ctx);
+        final res = await BrowserTool().execute({'action': 'read'}, ctx);
         expect(res.ok, isTrue);
         final j = jsonDecode(res.output) as Map;
         expect(j['echo'], '/read');
@@ -2532,8 +2501,7 @@ void main() {
     test('wikipedia tool stub se search karta hai', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final old = WikipediaTool.baseUrl;
-      WikipediaTool.baseUrl =
-          'http://${server.address.host}:${server.port}';
+      WikipediaTool.baseUrl = 'http://${server.address.host}:${server.port}';
       try {
         server.listen((req) async {
           req.response.headers.contentType = ContentType.json;
@@ -2618,81 +2586,82 @@ void main() {
       }
     });
 
-    test('add_provider key save karta hai, file likhta hai, flag chhoota hai',
-        () async {
-      final root = await Directory.systemTemp.createTemp('mark-mui-');
-      try {
-        final bridge = Directory('${root.path}/.mui/bridge')
-          ..createSync(recursive: true);
-        final saved = <String, String>{};
-        final ctx = ToolContext(
-          workspaceDir: '/tmp',
-          runner: NativeCommandRunner(),
-          bridgeDir: bridge.path,
-          saveSecret: (name, value) async {
-            saved[name] = value;
-          },
-        );
-        final res = await AddProviderTool().execute({
-          'id': 'modal-qwen',
-          'name': 'Modal Qwen',
-          'baseUrl': 'https://example.com/v1',
-          'api_key': 'sk-secret-123',
-          'models': ['qwen2.5-7b'],
-        }, ctx);
-        expect(res.ok, isTrue);
-        // Key kabhi output me nahi aati.
-        expect(res.output, isNot(contains('sk-secret-123')));
-        expect(saved['MODAL_QWEN_API_KEY'], 'sk-secret-123');
-        expect(CustomProviders.byId('modal-qwen'), isNotNull);
-        expect(
-          await File('${root.path}/.mui/reload-engine').exists(),
-          isTrue,
-        );
-        // Remove.
-        final rm = await AddProviderTool().execute({
-          'id': 'modal-qwen',
-          'remove': true,
-        }, ctx);
-        expect(rm.ok, isTrue);
-        expect(CustomProviders.byId('modal-qwen'), isNull);
-      } finally {
-        CustomProviders.clearForTest();
-        await root.delete(recursive: true);
-      }
-    });
+    test(
+      'add_provider key save karta hai, file likhta hai, flag chhoota hai',
+      () async {
+        final root = await Directory.systemTemp.createTemp('mark-mui-');
+        try {
+          final bridge = Directory('${root.path}/.mui/bridge')
+            ..createSync(recursive: true);
+          final saved = <String, String>{};
+          final ctx = ToolContext(
+            workspaceDir: '/tmp',
+            runner: NativeCommandRunner(),
+            bridgeDir: bridge.path,
+            saveSecret: (name, value) async {
+              saved[name] = value;
+            },
+          );
+          final res = await AddProviderTool().execute({
+            'id': 'modal-qwen',
+            'name': 'Modal Qwen',
+            'baseUrl': 'https://example.com/v1',
+            'api_key': 'sk-secret-123',
+            'models': ['qwen2.5-7b'],
+          }, ctx);
+          expect(res.ok, isTrue);
+          // Key kabhi output me nahi aati.
+          expect(res.output, isNot(contains('sk-secret-123')));
+          expect(saved['MODAL_QWEN_API_KEY'], 'sk-secret-123');
+          expect(CustomProviders.byId('modal-qwen'), isNotNull);
+          expect(
+            await File('${root.path}/.mui/reload-engine').exists(),
+            isTrue,
+          );
+          // Remove.
+          final rm = await AddProviderTool().execute({
+            'id': 'modal-qwen',
+            'remove': true,
+          }, ctx);
+          expect(rm.ok, isTrue);
+          expect(CustomProviders.byId('modal-qwen'), isNull);
+        } finally {
+          CustomProviders.clearForTest();
+          await root.delete(recursive: true);
+        }
+      },
+    );
 
-    test('add_provider {secret:NAME} wali key dobara save nahi karta',
-        () async {
-      final root = await Directory.systemTemp.createTemp('mark-mui-');
-      try {
-        final bridge = Directory('${root.path}/.mui/bridge')
-          ..createSync(recursive: true);
-        var saves = 0;
-        final ctx = ToolContext(
-          workspaceDir: '/tmp',
-          runner: NativeCommandRunner(),
-          bridgeDir: bridge.path,
-          saveSecret: (_, _) async {
-            saves++;
-          },
-        );
-        final res = await AddProviderTool().execute({
-          'id': 'modal-qwen',
-          'baseUrl': 'https://example.com/v1',
-          'api_key': '{secret:MY_MODAL_KEY}',
-        }, ctx);
-        expect(res.ok, isTrue);
-        expect(saves, 0);
-        expect(
-          CustomProviders.keyEnvFor('modal-qwen'),
-          'MY_MODAL_KEY',
-        );
-      } finally {
-        CustomProviders.clearForTest();
-        await root.delete(recursive: true);
-      }
-    });
+    test(
+      'add_provider {secret:NAME} wali key dobara save nahi karta',
+      () async {
+        final root = await Directory.systemTemp.createTemp('mark-mui-');
+        try {
+          final bridge = Directory('${root.path}/.mui/bridge')
+            ..createSync(recursive: true);
+          var saves = 0;
+          final ctx = ToolContext(
+            workspaceDir: '/tmp',
+            runner: NativeCommandRunner(),
+            bridgeDir: bridge.path,
+            saveSecret: (_, _) async {
+              saves++;
+            },
+          );
+          final res = await AddProviderTool().execute({
+            'id': 'modal-qwen',
+            'baseUrl': 'https://example.com/v1',
+            'api_key': '{secret:MY_MODAL_KEY}',
+          }, ctx);
+          expect(res.ok, isTrue);
+          expect(saves, 0);
+          expect(CustomProviders.keyEnvFor('modal-qwen'), 'MY_MODAL_KEY');
+        } finally {
+          CustomProviders.clearForTest();
+          await root.delete(recursive: true);
+        }
+      },
+    );
 
     test('restart_engine reload flag lagata hai', () async {
       final root = await Directory.systemTemp.createTemp('mark-mui-');
@@ -2706,10 +2675,7 @@ void main() {
         );
         final res = await RestartEngineTool().execute({}, ctx);
         expect(res.ok, isTrue);
-        expect(
-          await File('${root.path}/.mui/reload-engine').exists(),
-          isTrue,
-        );
+        expect(await File('${root.path}/.mui/reload-engine').exists(), isTrue);
       } finally {
         await root.delete(recursive: true);
       }
@@ -2760,16 +2726,14 @@ void main() {
             toolCall: ToolCall(
               id: 'c1',
               name: 'task',
-              argumentsJson:
-                  '{"description": "A", "prompt": "pehla kaam"}',
+              argumentsJson: '{"description": "A", "prompt": "pehla kaam"}',
             ),
           );
           yield const ChatDelta(
             toolCall: ToolCall(
               id: 'c2',
               name: 'task',
-              argumentsJson:
-                  '{"description": "B", "prompt": "doosra kaam"}',
+              argumentsJson: '{"description": "B", "prompt": "doosra kaam"}',
             ),
           );
         } else {
@@ -2827,9 +2791,8 @@ void main() {
                 .where((f) => f.path.contains('wake_alarms-req-'))
                 .toList();
             expect(reqs, hasLength(1));
-            final req = jsonDecode(
-              await File(reqs.first.path).readAsString(),
-            ) as Map;
+            final req =
+                jsonDecode(await File(reqs.first.path).readAsString()) as Map;
             expect(req['session'], 's-1');
             expect(req['action'], 'set');
             final key = req['key'] as String;
@@ -2900,10 +2863,7 @@ void main() {
         MarkEngineServer.originalBuildRequest(history),
         'Mujhe expense tracker bana kar do',
       );
-      expect(
-        MarkEngineServer.originalBuildRequest(const []),
-        isNull,
-      );
+      expect(MarkEngineServer.originalBuildRequest(const []), isNull);
     });
   });
 
@@ -2918,8 +2878,7 @@ void main() {
       expect(plan.allowedTools, contains('read_file'));
       expect(plan.allowsBuilding, isFalse);
       final search = ModeConfig.forAgent('search');
-      expect(search.allowedTools,
-          {'browser', 'wikipedia', 'ask_user', 'todo'});
+      expect(search.allowedTools, {'browser', 'wikipedia', 'ask_user', 'todo'});
       final website = ModeConfig.forAgent('website');
       expect(website.appBuilderPlatform, 'react-web');
       expect(website.allowsBuilding, isTrue);
@@ -2949,10 +2908,7 @@ void main() {
         final skills = await loadSkills(dir.path);
         expect(skills.map((s) => s.name), ['tool-maker', 'youtube']);
         expect(skills.first.description, 'tool-maker ki hidayat');
-        expect(
-          await readSkill(dir.path, 'youtube'),
-          contains('# youtube'),
-        );
+        expect(await readSkill(dir.path, 'youtube'), contains('# youtube'));
         expect(await readSkill(dir.path, 'nahi-hai'), isNull);
         expect(
           skillsPromptSection(skills),
@@ -2968,8 +2924,9 @@ void main() {
       try {
         final bridge = Directory('${root.path}/.mui/bridge');
         await bridge.create(recursive: true);
-        final skillDir =
-            Directory('${root.path}/.config/opencode/skills/youtube');
+        final skillDir = Directory(
+          '${root.path}/.config/opencode/skills/youtube',
+        );
         await skillDir.create(recursive: true);
         await File('${skillDir.path}/SKILL.md').writeAsString(
           '---\nname: youtube\ndescription: Video workflow\n---\n# YouTube\n\nstep 1\n',
@@ -2982,10 +2939,7 @@ void main() {
         final ok = await UseSkillTool().execute({'name': 'youtube'}, ctx);
         expect(ok.ok, isTrue);
         expect(ok.output, contains('step 1'));
-        final missing = await UseSkillTool().execute(
-          {'name': 'nahi-hai'},
-          ctx,
-        );
+        final missing = await UseSkillTool().execute({'name': 'nahi-hai'}, ctx);
         expect(missing.ok, isFalse);
         expect(missing.asMessage, contains('youtube'));
       } finally {
@@ -2998,8 +2952,7 @@ void main() {
       try {
         final bridge = Directory('${root.path}/.mui/bridge');
         await bridge.create(recursive: true);
-        final toolsRoot =
-            Directory('${root.path}/.config/opencode/mark-tools');
+        final toolsRoot = Directory('${root.path}/.config/opencode/mark-tools');
         final video = Directory('${toolsRoot.path}/video/meme-maker');
         await video.create(recursive: true);
         await File('${video.path}/TOOL.md').writeAsString(
@@ -3020,21 +2973,18 @@ void main() {
         expect(list.ok, isTrue);
         final listed = jsonDecode(list.output) as Map;
         expect((listed['tools'] as List).length, 1);
-        expect(
-          (listed['tools'] as List).first['built_in'],
-          isTrue,
-        );
-        final read = await tool.execute(
-          {'action': 'read', 'name': 'meme-maker'},
-          ctx,
-        );
+        expect((listed['tools'] as List).first['built_in'], isTrue);
+        final read = await tool.execute({
+          'action': 'read',
+          'name': 'meme-maker',
+        }, ctx);
         expect(read.ok, isTrue);
         expect(read.output, contains('steps'));
         // Built-in delete nahi hota.
-        final delBuiltin = await tool.execute(
-          {'action': 'delete', 'name': 'meme-maker'},
-          ctx,
-        );
+        final delBuiltin = await tool.execute({
+          'action': 'delete',
+          'name': 'meme-maker',
+        }, ctx);
         expect(delBuiltin.ok, isFalse);
         // Naya tool banao + delete karo.
         final create = await tool.execute({
@@ -3047,21 +2997,17 @@ void main() {
         }, ctx);
         expect(create.ok, isTrue);
         expect(
-          await File(
-            '${toolsRoot.path}/pdf/pdf-merge/TOOL.md',
-          ).exists(),
+          await File('${toolsRoot.path}/pdf/pdf-merge/TOOL.md').exists(),
           isTrue,
         );
         expect(
-          await File(
-            '${toolsRoot.path}/pdf/pdf-merge/merge.py',
-          ).exists(),
+          await File('${toolsRoot.path}/pdf/pdf-merge/merge.py').exists(),
           isTrue,
         );
-        final del = await tool.execute(
-          {'action': 'delete', 'name': 'pdf-merge'},
-          ctx,
-        );
+        final del = await tool.execute({
+          'action': 'delete',
+          'name': 'pdf-merge',
+        }, ctx);
         expect(del.ok, isTrue);
         // Built-in naam dobara nahi liya ja sakta.
         final clash = await tool.execute({
@@ -3105,8 +3051,9 @@ void main() {
         } else if (method == 'notifications/initialized') {
           req.response.statusCode = 202;
         } else if (method == 'tools/list') {
-          req.response.headers.contentType =
-              ContentType.parse('text/event-stream');
+          req.response.headers.contentType = ContentType.parse(
+            'text/event-stream',
+          );
           req.response.write(
             'event: message\ndata: ${jsonEncode({
               'jsonrpc': '2.0',
@@ -3170,7 +3117,7 @@ void main() {
       }
     });
 
-    test('McpManager: remote connect + local unsupported', () async {
+    test('McpManager: remote connect + local stdio fail saaf error', () async {
       final server = await HttpServer.bind('127.0.0.1', 0);
       addTearDown(server.close);
       server.listen((req) async {
@@ -3198,10 +3145,7 @@ void main() {
                   {
                     'name': 'search',
                     'description': 'Search',
-                    'inputSchema': {
-                      'type': 'object',
-                      'properties': {},
-                    },
+                    'inputSchema': {'type': 'object', 'properties': {}},
                   },
                 ],
               },
@@ -3222,7 +3166,7 @@ void main() {
               },
               'local-one': {
                 'type': 'local',
-                'command': ['npx', '-y', 'something'],
+                'command': ['mark-nonexistent-mcp-binary-xyz'],
               },
             },
           }),
@@ -3231,24 +3175,15 @@ void main() {
         try {
           await manager.reload();
           expect(manager.tools.length, 1);
-          expect(
-            manager.tools.first.definition.name,
-            'mcp_exa_search',
-          );
+          expect(manager.tools.first.definition.name, 'mcp_exa_search');
           final status = manager.statusJson();
           // Status bilkul 'connected' hota hai (client isConnected
           // sirf isi par true hota hai).
-          expect(
-            (status['exa'] as Map)['status'],
-            'connected',
-          );
-          expect(
-            (status['local-one'] as Map)['status'],
-            'failed',
-          );
+          expect((status['exa'] as Map)['status'], 'connected');
+          expect((status['local-one'] as Map)['status'], 'failed');
           expect(
             (status['local-one'] as Map)['error'],
-            contains('node'),
+            contains('start nahi hua'),
           );
           expect(manager.disconnect('exa'), isTrue);
           expect(manager.tools, isEmpty);
@@ -3317,10 +3252,7 @@ void main() {
                   {
                     'name': 'search',
                     'description': 'Search',
-                    'inputSchema': {
-                      'type': 'object',
-                      'properties': {},
-                    },
+                    'inputSchema': {'type': 'object', 'properties': {}},
                   },
                 ],
               },
@@ -3361,13 +3293,9 @@ void main() {
           final postRes = await post.close();
           expect(postRes.statusCode, 200);
           final postBody =
-              jsonDecode(await postRes.transform(utf8.decoder).join())
-                  as Map;
+              jsonDecode(await postRes.transform(utf8.decoder).join()) as Map;
           expect((postBody['exa'] as Map)['status'], 'connected');
-          expect(
-            (postBody['exa'] as Map)['tools'],
-            contains('search'),
-          );
+          expect((postBody['exa'] as Map)['tools'], contains('search'));
           // GET /mcp — wahi shakal.
           final get = await client.getUrl(Uri.parse('$base/mcp'));
           final getRes = await get.close();
@@ -3380,10 +3308,7 @@ void main() {
           bad.write(
             jsonEncode({
               'name': 'bad-one',
-              'config': {
-                'type': 'remote',
-                'url': 'http://127.0.0.1:9/mcp',
-              },
+              'config': {'type': 'remote', 'url': 'http://127.0.0.1:9/mcp'},
             }),
           );
           final badRes = await bad.close();
@@ -3393,9 +3318,8 @@ void main() {
           expect((badBody['bad-one'] as Map)['status'], 'failed');
           expect((badBody['bad-one'] as Map)['error'], isNotEmpty);
           // Config JSON me save hui (donon servers).
-          final saved = jsonDecode(
-            await File(configPath).readAsString(),
-          ) as Map;
+          final saved =
+              jsonDecode(await File(configPath).readAsString()) as Map;
           expect((saved['mcp'] as Map).keys, containsAll(['exa', 'bad-one']));
           client.close();
         } finally {
@@ -3406,47 +3330,51 @@ void main() {
       }
     });
 
-    test('add_mcp: {secret:NAME} resolve karke config likhta hai', () async {
-      final root = await Directory.systemTemp.createTemp('mark-add-mcp-');
-      try {
-        final bridge = Directory('${root.path}/.mui/bridge');
-        await bridge.create(recursive: true);
-        final ctx = ToolContext(
-          workspaceDir: root.path,
-          runner: NativeCommandRunner(),
-          bridgeDir: bridge.path,
-          getSecret: (name) async =>
-              name == 'EXA_API_KEY' ? 'exa-secret' : null,
-        );
-        final ok = await AddMcpTool().execute({
-          'name': 'exa',
-          'type': 'remote',
-          'url': 'https://mcp.exa.ai/mcp',
-          'headers': {'Authorization': 'Bearer {secret:EXA_API_KEY}'},
-        }, ctx);
-        expect(ok.ok, isTrue);
-        final config = jsonDecode(
-          await File(
+    test(
+      'add_mcp: secret value config me nahi, sirf {env:NAME} reference',
+      () async {
+        final root = await Directory.systemTemp.createTemp('mark-add-mcp-');
+        try {
+          final bridge = Directory('${root.path}/.mui/bridge');
+          await bridge.create(recursive: true);
+          final ctx = ToolContext(
+            workspaceDir: root.path,
+            runner: NativeCommandRunner(),
+            bridgeDir: bridge.path,
+            getSecret: (name) async =>
+                name == 'EXA_API_KEY' ? 'exa-secret' : null,
+          );
+          final ok = await AddMcpTool().execute({
+            'name': 'exa',
+            'type': 'remote',
+            'url': 'https://mcp.exa.ai/mcp',
+            'headers': {'Authorization': 'Bearer {secret:EXA_API_KEY}'},
+          }, ctx);
+          expect(ok.ok, isTrue);
+          final configText = await File(
             '${root.path}/.config/opencode/opencode.json',
-          ).readAsString(),
-        ) as Map;
-        expect(
-          (config['mcp'] as Map)['exa']['headers']['Authorization'],
-          'Bearer exa-secret',
-        );
-        // Missing secret → fail.
-        final missing = await AddMcpTool().execute({
-          'name': 'supabase',
-          'type': 'remote',
-          'url': 'https://mcp.supabase.com/mcp',
-          'headers': {'Authorization': 'Bearer {secret:NOPE_KEY}'},
-        }, ctx);
-        expect(missing.ok, isFalse);
-        expect(missing.asMessage, contains('request_secret'));
-      } finally {
-        await root.delete(recursive: true);
-      }
-    });
+          ).readAsString();
+          // Asal secret value file me kahin nahi honi chahiye.
+          expect(configText, isNot(contains('exa-secret')));
+          final config = jsonDecode(configText) as Map;
+          expect(
+            (config['mcp'] as Map)['exa']['headers']['Authorization'],
+            'Bearer {env:EXA_API_KEY}',
+          );
+          // Missing secret → fail.
+          final missing = await AddMcpTool().execute({
+            'name': 'supabase',
+            'type': 'remote',
+            'url': 'https://mcp.supabase.com/mcp',
+            'headers': {'Authorization': 'Bearer {secret:NOPE_KEY}'},
+          }, ctx);
+          expect(missing.ok, isFalse);
+          expect(missing.asMessage, contains('request_secret'));
+        } finally {
+          await root.delete(recursive: true);
+        }
+      },
+    );
 
     test('generate_image: stub Imagen se PNG save hoti hai', () async {
       final png = base64Decode(
@@ -3476,10 +3404,10 @@ void main() {
             runner: NativeCommandRunner(),
             getSecret: (_) async => 'test-key',
           );
-          final res = await GenerateImageTool().execute(
-            {'prompt': 'a red cat', 'aspect_ratio': '1:1'},
-            ctx,
-          );
+          final res = await GenerateImageTool().execute({
+            'prompt': 'a red cat',
+            'aspect_ratio': '1:1',
+          }, ctx);
           expect(res.ok, isTrue);
           expect(res.output, contains('media/images/'));
           final files = await Directory(
@@ -3490,10 +3418,7 @@ void main() {
           // Key na ho to fail.
           final noKey = await GenerateImageTool().execute(
             {'prompt': 'x'},
-            ToolContext(
-              workspaceDir: dir.path,
-              runner: NativeCommandRunner(),
-            ),
+            ToolContext(workspaceDir: dir.path, runner: NativeCommandRunner()),
           );
           expect(noKey.ok, isFalse);
           expect(noKey.asMessage, contains('request_secret'));
@@ -3604,18 +3529,13 @@ mode: all
           'read_only': true,
         }, ctx);
         expect(ok.ok, isTrue);
-        final file = File(
-          '${root.path}/.config/opencode/agents/poet.md',
-        );
+        final file = File('${root.path}/.config/opencode/agents/poet.md');
         expect(await file.exists(), isTrue);
         final text = await file.readAsString();
         expect(text, contains('description: Shayari likhta hai.'));
         expect(text, contains('edit: deny'));
         expect(text, contains('Urdu shayari likho.'));
-        expect(
-          await File('${root.path}/.mui/reload-engine').exists(),
-          isTrue,
-        );
+        expect(await File('${root.path}/.mui/reload-engine').exists(), isTrue);
         // Built-in naam → fail.
         final clash = await CreateAgentTool().execute({
           'name': 'plan',
@@ -3657,9 +3577,8 @@ mode: all
           expect(names, contains('chat'));
           expect(names, contains('plan'));
           expect(names, contains('poet'));
-          final poet = body.firstWhere(
-            (a) => (a as Map)['name'] == 'poet',
-          ) as Map;
+          final poet =
+              body.firstWhere((a) => (a as Map)['name'] == 'poet') as Map;
           expect(poet['builtIn'], isFalse);
           expect(poet['description'], 'Shayari.');
           client.close();
@@ -3679,9 +3598,7 @@ mode: all
       server.listen((req) async {
         if (req.uri.path.endsWith('predictLongRunning')) {
           await utf8.decoder.bind(req).join();
-          req.response.write(
-            jsonEncode({'name': 'operations/abc'}),
-          );
+          req.response.write(jsonEncode({'name': 'operations/abc'}));
         } else if (req.uri.path.endsWith('operations/abc')) {
           polls++;
           req.response.write(
@@ -3723,10 +3640,9 @@ mode: all
             runner: NativeCommandRunner(),
             getSecret: (_) async => 'test-key',
           );
-          final res = await GenerateVideoTool().execute(
-            {'prompt': 'a cat dancing'},
-            ctx,
-          );
+          final res = await GenerateVideoTool().execute({
+            'prompt': 'a cat dancing',
+          }, ctx);
           expect(res.ok, isTrue);
           expect(res.output, contains('media/videos/'));
           final files = await Directory(
@@ -3804,8 +3720,10 @@ class _EchoTool extends Tool {
   );
 
   @override
-  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async =>
-      const ToolResult.ok('echo ok');
+  Future<ToolResult> execute(
+    Map<String, Object?> args,
+    ToolContext ctx,
+  ) async => const ToolResult.ok('echo ok');
 }
 
 /// 5 second lene wala fake tool, 1s timeout override ke saath.
@@ -3843,6 +3761,8 @@ class _BigOutputTool extends Tool {
   );
 
   @override
-  Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async =>
-      ToolResult.ok('x' * 9000);
+  Future<ToolResult> execute(
+    Map<String, Object?> args,
+    ToolContext ctx,
+  ) async => ToolResult.ok('x' * 9000);
 }
