@@ -110,17 +110,19 @@ Map<String, Object?> _modelEntry(String id) => {
   'limit': {'context': 0, 'output': 0},
 };
 
+/// OpenRouter free fallback chain — free router pehle, phir stable
+/// :free slugs. 404/429 par engine isi tartib me khud badalta hai.
+const openRouterFreeFallbacks = <String>[
+  'openrouter/free',
+  'google/gemma-4-26b-a4b-it:free',
+  'cohere/north-mini-code:free',
+];
+
 /// Curated fallback — fetch fail ho to bhi kuch dikhe. Sirf lambi
 /// muddat se stable slugs hain; live fetch hi asal source hai.
 Map<String, Object?> fallbackModels(String providerId) {
   const lists = <String, List<String>>{
-    'openrouter': [
-      'openrouter/free',
-      // :free list har mahine badalti hai — ye 2026-11-13 ko live check
-      // kiye hue slugs hain (gpt-oss-120b:free ab list me nahi hai).
-      'google/gemma-4-26b-a4b-it:free',
-      'cohere/north-mini-code:free',
-    ],
+    'openrouter': openRouterFreeFallbacks,
     'groq': [
       'openai/gpt-oss-120b',
       'openai/gpt-oss-20b',

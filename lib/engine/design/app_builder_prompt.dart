@@ -67,10 +67,18 @@ String buildAppBuilderSystemPrompt({
     b.writeln('## React-web output (Astryx)');
     b.writeln(
       '- UI Astryx components se banao (@astryxdesign/core): '
-      'Button, TextField, Card, Dialog, Tabs, Table — apne custom '
-      'components mat banao jab Astryx me maujood hon.',
+      'Button, TextInput, Card, Dialog, TabList, Table, Heading, '
+      'Text, Badge, ProgressBar — apne custom components mat banao '
+      'jab Astryx me maujood hon. Design invent mat karo.',
     );
-    b.writeln('- Styles StyleX tokens se. Inline random CSS mat likho.');
+    b.writeln(
+      '- Built-in Astryx pack use karo: assets/astryx/template '
+      'skeleton + vendor tarballs copy karo, npm install, sirf '
+      'src/app/page.tsx likho, npm run build verify karo. '
+      'Components ki list assets/astryx/COMPONENTS.md me hai, '
+      'tareeqa assets/astryx/AGENTS.md me.',
+    );
+    b.writeln('- Inline style sirf layout spacing ke liye; rang/font/shadow invent mat karo.');
     b.writeln('- Har page responsive ho: mobile pehle, phir desktop.');
   } else {
     b.writeln();

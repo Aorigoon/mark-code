@@ -684,7 +684,12 @@ class MarkEngineServer {
     return {
       'all': all,
       'providers': all,
-      'default': <String, Object?>{},
+      // Default hamesha OpenRouter Free Router (jab connected ho) —
+      // pehle default khaali tha, is liye app koi model chunti hi
+      // nahi thi ya purana paid model utha leti thi.
+      'default': <String, Object?>{
+        if (connected.contains('openrouter')) 'openrouter': 'openrouter/free',
+      },
       'connected': connected,
     };
   }
@@ -751,9 +756,19 @@ class MarkEngineServer {
     }
     if (merged.isEmpty) return fallbackModels(info.id);
     // OpenRouter par sirf free models — paid list me aayein hi nahi.
+    // Free Router hamesha list me pehle ho (live /models me kabhi
+    // nahi bhi aata), taake default hamesha chun sakay.
     if (info.id == 'openrouter') {
       merged.removeWhere((id, _) => !isFreeOpenRouterModel(id));
-      if (merged.isEmpty) return fallbackModels(info.id);
+      final withRouter = <String, Object?>{
+        'openrouter/free': {
+          'id': 'openrouter/free',
+          'name': 'OpenRouter Free (auto)',
+          'limit': {'context': 0, 'output': 0},
+        },
+        ...merged,
+      };
+      return withRouter;
     }
     return merged;
   }
@@ -816,6 +831,12 @@ class MarkEngineServer {
     _sseClients.add(controller);
     _sseHandlers.add(done);
     controller.add(': connected\n\n');
+    // Heartbeat: khaamosh connection chup-chaap mar jata hai aur
+    // client ko pata nahi chalta (Working atka rehta tha). Har 15s
+    // comment bhejo; client 40s khaamoshi par reconnect karta hai.
+    final heartbeat = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!controller.isClosed) controller.add(': ping\n\n');
+    });
     // Client is par sessions + busy chats ke messages dobara parhta hai —
     // reconnect ke beech khoye hue events ki kami poori ho jati hai.
     _emit('server.connected', {});
@@ -830,6 +851,7 @@ class MarkEngineServer {
     } catch (_) {
       // Client disconnect ho gaya — connection band kar do.
     } finally {
+      heartbeat.cancel();
       _sseClients.remove(controller);
       await controller.close();
       try {
@@ -1194,14 +1216,6 @@ class MarkEngineServer {
     return 'react-web';
   }
 
-  /// Kya error model ke marne ki wajah se hai (404/unavailable)?
-  static bool _isModelUnavailable(String? error) {
-    if (error == null) return false;
-    final m = error.toLowerCase();
-    return m.contains('no longer available') ||
-        (m.contains('404') && (m.contains('model') || m.contains('not found')));
-  }
-
   Future<void> _runPrompt(
     EngineSession session,
     ({String providerId, String modelId}) selection, {
@@ -1241,9 +1255,14 @@ class MarkEngineServer {
       // samajh nahi aata ke karna kya hai.
       final lower = message.toLowerCase();
       if (lower.contains('no longer available') ||
-          (lower.contains('404') && lower.contains('openrouter'))) {
+          (lower.contains('404') && lower.contains('openrouter')) ||
+          lower.contains('rate limit')) {
+        // Engine free models khud badal kar dekh chuka hai; user ko
+        // model chunne ka sawal nahi dena.
         text =
-            '$message\n\nYe model OpenRouter par khatam ho gaya hai — Model picker se doosra model chuno.';
+            'Free models is waqt jawab nahi de rahe (rate limit / model '
+            'khatam). Thori dair baad wohi message dobara bhejo — app '
+            'khud free model chune gi.';
       }
       if (assistantMsg.content.isEmpty) assistantMsg.content = text;
       emitTextPart(assistantMsg.content);
@@ -1535,6 +1554,11 @@ class MarkEngineServer {
         final loop = AgentLoop(
           provider: p,
           model: modelId,
+          // 404/429 par khud free model badlo (sirf OpenRouter par,
+          // sirf free chain) — user ko error/sawal nahi milta.
+          fallbackModels: selection.providerId == 'openrouter'
+              ? openRouterFreeFallbacks
+              : const [],
           tools: runTools,
           toolContext: ctx,
           providerFactory: () => ProviderRegistry.build(
@@ -1564,7 +1588,9 @@ class MarkEngineServer {
                 '${session.directory}.\n\nMode: ${mode.prompt}'
                 '${skillsSection.isEmpty ? '' : '\n\n$skillsSection'}',
             environment: Constitution.environmentBlock(
-              workspaceDir: session.directory,
+              workspaceDir: ctx.guestWorkspaceDir ?? ctx.workspaceDir,
+              listing: workspaceListing(ctx),
+              desktop: ctx.guestWorkspaceDir == null,
             ),
             projectMemory: memory?.buildBlock(),
             projectInstructions: instructions,
@@ -1626,40 +1652,11 @@ class MarkEngineServer {
       final runFuture = (appRequest || continuation)
           ? runAppBuilder(briefPrompt)
           : runNormalLoop(provider, selection.modelId);
-      var result = await runFuture.timeout(
+      final result = await runFuture.timeout(
         runTimeout,
         onTimeout: timeoutResult,
       );
 
-      // Model fallback: chuna hua model mar gaya ho to openrouter/free
-      // se ek dafa dobara koshish karo (key maujood ho to).
-      if (result.finishReason == 'error' &&
-          !appRequest &&
-          !continuation &&
-          selection.modelId != 'openrouter/free' &&
-          _isModelUnavailable(loopError)) {
-        final fallbackKey = await _keyFor('openrouter');
-        if (fallbackKey != null && fallbackKey.isNotEmpty) {
-          handleEvent(
-            const AgentTextEvent(
-              '\n\n(Model maujood nahi — fallback model se dobara koshish kar raha hun.)\n',
-            ),
-          );
-          try {
-            final fallbackProvider = ProviderRegistry.build(
-              providerId: 'openrouter',
-              apiKey: fallbackKey,
-            );
-            handle.provider = fallbackProvider;
-            result = await runNormalLoop(
-              fallbackProvider,
-              'openrouter/free',
-            ).timeout(runTimeout, onTimeout: timeoutResult);
-          } catch (_) {
-            // Fallback bhi fail — pehla error hi dikhao.
-          }
-        }
-      }
       assistantMsg.content = result.text;
       assistantMsg.reasoning = reasoningBuf.toString();
       assistantMsg.completedAt = DateTime.now();

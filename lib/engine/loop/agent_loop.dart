@@ -164,6 +164,16 @@ class AgentLoop {
         code == 529;
   }
 
+  /// Model khatam / maujood nahi (404, unavailable) — fallback ka signal.
+  static bool isModelUnavailableError(ProviderException e) {
+    if (e.statusCode == 404) return true;
+    final m = e.message.toLowerCase();
+    return m.contains('no longer available') ||
+        m.contains('model not found') ||
+        m.contains('not a valid model') ||
+        (m.contains('404') && m.contains('model'));
+  }
+
   /// Context overflow: provider ne prompt too long kaha (400/413 +
   /// patterns). Is par compact + retry hota hai, error nahi.
   static bool isContextOverflowError(ProviderException e) {
@@ -181,6 +191,11 @@ class AgentLoop {
 
   final ChatProvider provider;
   final String model;
+
+  /// Model mar jaye (404) ya rate limit (429) aaye to engine khud in
+  /// models par chala jata hai — user ko error ya sawal nahi milta.
+  /// OpenRouter par ye sirf free models hote hain (free router pehle).
+  final List<String> fallbackModels;
   final List<Tool> tools;
   final ToolContext toolContext;
 
@@ -247,6 +262,7 @@ class AgentLoop {
   AgentLoop({
     required this.provider,
     required this.model,
+    this.fallbackModels = const [],
     required this.tools,
     required this.toolContext,
     this.providerFactory,
@@ -307,6 +323,7 @@ class AgentLoop {
     final sub = AgentLoop(
       provider: factory(),
       model: model,
+      fallbackModels: fallbackModels,
       tools: subagentTools(),
       toolContext: toolContext.copyWith(subagentRunner: null),
       maxSteps: 15,
@@ -369,6 +386,17 @@ class AgentLoop {
     var emptyResponses = 0;
     var stepChunks = chunkIndex;
     final callSignatures = <String, int>{};
+    final failedSignatures = <String>{};
+    var currentModel = model;
+    final triedModels = <String>{model};
+
+    /// Agla fallback model (jo abhi try nahi hua), warna null.
+    String? nextFallback() {
+      for (final m in fallbackModels) {
+        if (triedModels.add(m)) return m;
+      }
+      return null;
+    }
 
     void emit(AgentEvent e) => onEvent?.call(e);
 
@@ -393,7 +421,18 @@ class AgentLoop {
           ? retryDelayFor!(attempt, wait)
           : defaultRetryDelay(attempt, wait);
       if (delay > Duration.zero) await Future.delayed(delay);
-      messages.add(ChatMessage(role: 'user', content: _remind(continueNote)));
+      // Kaam pehle ho chuka ho (tool calls / files) to reset NAHI —
+      // wahin se aage barho. Pehle har stall par "jawab shuru se
+      // likho" jata tha, agent wohi kaam dobara shuru kar deta tha.
+      final note = callsMade > 0
+          ? '[System: pichla jawab beech me ruk gaya tha (provider '
+                'stall / API error / model badla gaya). Jo kaam ho chuka '
+                'hai (tool calls, files) wo ho chuka hai — use dobara '
+                'mat karo, reset mat ho. Pehle list_files se workspace '
+                'dekho ke asal files kahan hain, phir wahin se aage '
+                'barho jahan ruke thay.]'
+          : continueNote;
+      messages.add(ChatMessage(role: 'user', content: _remind(note)));
       return true;
     }
 
@@ -548,7 +587,7 @@ class AgentLoop {
       var recovered = false;
       try {
         await for (final d in provider.chatStream(
-          model: model,
+          model: currentModel,
           messages: requestMessages,
           tools: toolDefs.values.toList(),
           maxTokens: fitMaxTokens(used),
@@ -565,8 +604,19 @@ class AgentLoop {
           if (d.finishReason != null) finishReason = d.finishReason;
         }
       } on ProviderRateLimitException catch (e) {
-        // 429 — thora ruk kar dobara koshish karo.
-        recovered = await recoverFromStall(text, reasoningText, e.retryAfter);
+        // 429 — user se sawal nahi, paid model suggest nahi: khud
+        // agle (free) model par jao. Fallback na ho to ruk kar retry.
+        final next = nextFallback();
+        if (next != null) {
+          currentModel = next;
+          recovered = await recoverFromStall(
+            text,
+            reasoningText,
+            Duration.zero,
+          );
+        } else {
+          recovered = await recoverFromStall(text, reasoningText, e.retryAfter);
+        }
         if (!recovered) {
           emit(AgentErrorEvent('Rate limit: ${e.message}'));
           return AgentResult(
@@ -607,6 +657,18 @@ class AgentLoop {
           overflowCompactions++;
           await compactNow();
           recovered = true;
+        } else if (isModelUnavailableError(e) || e.statusCode == 429) {
+          // Model khatam (404) / rate limit — khud agle free model
+          // par jao, user ko raw error na dikhe.
+          final next = nextFallback();
+          if (next != null) {
+            currentModel = next;
+            recovered = await recoverFromStall(
+              text,
+              reasoningText,
+              Duration.zero,
+            );
+          }
         } else if (isTransientProviderError(e)) {
           recovered = await recoverFromStall(text, reasoningText, null);
         }
@@ -832,9 +894,33 @@ class AgentLoop {
         // Doom loop: wahi call baar baar — 3 par warning result,
         // 5 par rok do taake model tareeqa badle.
         final sig = '${call.name}:${call.argumentsJson}';
+        // Jo call ek dafa fail ho chuki hai wohi dobara nahi chalegi —
+        // pehle agent wohi ghalat path baar baar try karta rehta tha.
+        if (failedSignatures.contains(sig)) {
+          emit(AgentToolResultEvent(call.name, false,
+              'DOOM LOOP: yehi call pehle fail ho chuki hai.',
+              callId: call.id));
+          return (
+            message: ChatMessage(
+              role: 'tool',
+              content:
+                  'DOOM LOOP: yehi call pehle fail ho chuki hai, dobara '
+                  'nahi chalegi. Path ka masla hai to pehle list_files '
+                  '(path ".") ya glob se asal files dekho, phir sahi '
+                  'workspace-relative path use karo. Farzi absolute path '
+                  'mat banao.',
+              toolCallId: call.id,
+            ),
+            askedUserOk: false,
+            cancelled: false,
+          );
+        }
         final seen = (callSignatures[sig] ?? 0) + 1;
         callSignatures[sig] = seen;
         if (seen >= 5) {
+          emit(AgentToolResultEvent(call.name, false,
+              'DOOM LOOP: yehi call $seen baar ho chuki hai.',
+              callId: call.id));
           return (
             message: ChatMessage(
               role: 'tool',
@@ -996,6 +1082,7 @@ class AgentLoop {
         } catch (e) {
           result = ToolResult.fail(e.toString());
         }
+        if (!result.ok) failedSignatures.add(sig);
         // Workspace badla — done se pehle engine verify gate lagega.
         if (result.ok &&
             (tool.mutatesWorkspace || mutatingTools.contains(call.name))) {

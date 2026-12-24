@@ -18,6 +18,7 @@ import '../loop/agent_loop.dart';
 import '../loop/state_machine.dart';
 import '../loop/strict_rules.dart';
 import '../memory/engine_memory.dart';
+import '../providers/model_listing.dart';
 import '../providers/provider.dart';
 import '../providers/registry.dart';
 import '../tools/builtin_tools.dart';
@@ -166,6 +167,9 @@ class AppBuilder {
     final loop = AgentLoop(
       provider: provider,
       model: config.model,
+      fallbackModels: config.providerId == 'openrouter'
+          ? openRouterFreeFallbacks
+          : const [],
       tools: defaultTools(),
       toolContext: ctx,
       providerFactory: () =>

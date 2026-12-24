@@ -77,7 +77,9 @@ class HomeShellState extends State<HomeShell> {
 
   // Chat tab: the app opens on the chat list (history); "+" starts a new
   // chat. A share that arrived before the shell was built still opens one.
-  late bool _chatOpen = widget.initialTab == 0 && (widget.openNewChat || ChatView.pendingAttachments.isNotEmpty);
+  late bool _chatOpen =
+      widget.initialTab == 0 &&
+      (widget.openNewChat || ChatView.pendingAttachments.isNotEmpty);
   String? _chatSid;
   GlobalKey<ChatViewState> _chatKey = GlobalKey();
 
@@ -141,7 +143,10 @@ class HomeShellState extends State<HomeShell> {
       BrowserBridge.onOrphanDone = (sid) {
         Future.delayed(const Duration(seconds: 4), () {
           if (_agent.store.isBusy(sid)) return; // the waiting call got it
-          _agent.send(sid, 'I finished the step in the browser. Read the page and continue.');
+          _agent.send(
+            sid,
+            'I finished the step in the browser. Read the page and continue.',
+          );
         });
       };
       _agent.init();
@@ -171,11 +176,13 @@ class HomeShellState extends State<HomeShell> {
     final back = _terminal.fromSettings;
     _terminal.close();
     if (back && mounted) {
-      Navigator.of(context).push(PageRouteBuilder(
-        transitionDuration: Duration.zero,
-        reverseTransitionDuration: const Duration(milliseconds: 250),
-        pageBuilder: (_, _, _) => const SettingsScreen(),
-      ));
+      Navigator.of(context).push(
+        PageRouteBuilder(
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: const Duration(milliseconds: 250),
+          pageBuilder: (_, _, _) => const SettingsScreen(),
+        ),
+      );
     }
   }
 
@@ -212,14 +219,21 @@ class HomeShellState extends State<HomeShell> {
 
   /// Opens a project; with [sessionId] straight into that chat, with
   /// [initialText] into a new chat, with [files] on its files page.
-  void openProject(Project p, {String? sessionId, String? initialText, bool files = false}) {
+  void openProject(
+    Project p, {
+    String? sessionId,
+    String? initialText,
+    bool files = false,
+  }) {
     setState(() {
       _tab = 1;
       _project = p;
       _projSid = sessionId;
       _pane = files
           ? ProjectPane.files
-          : (sessionId != null || initialText != null ? ProjectPane.chat : ProjectPane.chats);
+          : (sessionId != null || initialText != null
+                ? ProjectPane.chat
+                : ProjectPane.chats);
       _paneBeforeFiles = ProjectPane.chats;
       _projKey = GlobalKey();
       _subTask = null;
@@ -228,7 +242,9 @@ class HomeShellState extends State<HomeShell> {
     });
     _syncDirectory();
     if (initialText != null && initialText.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _projKey.currentState?.prefill(initialText));
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _projKey.currentState?.prefill(initialText),
+      );
     }
   }
 
@@ -260,7 +276,10 @@ class HomeShellState extends State<HomeShell> {
       final p = await ProjectService.createUntitled();
       openProject(p, initialText: '');
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
     }
   }
 
@@ -269,10 +288,14 @@ class HomeShellState extends State<HomeShell> {
     try {
       final p = await ZipImport.pickAndImport();
       if (p == null || !mounted) return;
-      messenger.showSnackBar(const SnackBar(content: Text('ZIP extracted into a new project')));
+      messenger.showSnackBar(
+        const SnackBar(content: Text('ZIP extracted into a new project')),
+      );
       openProject(p, initialText: '');
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Could not import the ZIP: $e')));
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not import the ZIP: $e')),
+      );
     }
   }
 
@@ -300,7 +323,8 @@ class HomeShellState extends State<HomeShell> {
 
   /// The sidebar button (before +) shows in an open Chat-tab chat and inside
   /// a project. It is the top-left button, so it turns into the back arrow.
-  bool get _sidebarIsFirst => (_tab == 0 && _chatOpen) || (_tab == 1 && _project != null);
+  bool get _sidebarIsFirst =>
+      (_tab == 0 && _chatOpen) || (_tab == 1 && _project != null);
 
   LeadingKind get _leading {
     if (_cloneShowing) return LeadingKind.back;
@@ -409,7 +433,8 @@ class HomeShellState extends State<HomeShell> {
   void _onDragUpdate(DragUpdateDetails d) {
     var dx = _dragDx + d.delta.dx;
     // Resist at the ends.
-    if ((_tab == 0 && dx > 0) || (_tab == 1 && dx < 0)) dx = _dragDx + d.delta.dx * 0.25;
+    if ((_tab == 0 && dx > 0) || (_tab == 1 && dx < 0))
+      dx = _dragDx + d.delta.dx * 0.25;
     setState(() => _dragDx = dx.clamp(-140.0, 140.0));
   }
 
@@ -431,10 +456,23 @@ class HomeShellState extends State<HomeShell> {
     if (i != _tab) return;
     if (i == 0 && _chatOpen && _chatSid != null) {
       HapticFeedback.mediumImpact();
-      showChatOptionsSheet(context, _chatSid!, onOpenSession: (id) => openChat(id), onDeleted: _closeChat);
-    } else if (i == 1 && _project != null && _projChatOpen && _projSid != null) {
+      showChatOptionsSheet(
+        context,
+        _chatSid!,
+        onOpenSession: (id) => openChat(id),
+        onDeleted: _closeChat,
+      );
+    } else if (i == 1 &&
+        _project != null &&
+        _projChatOpen &&
+        _projSid != null) {
       HapticFeedback.mediumImpact();
-      showChatOptionsSheet(context, _projSid!, onOpenSession: _openProjectChat, onDeleted: _showProjectChats);
+      showChatOptionsSheet(
+        context,
+        _projSid!,
+        onOpenSession: _openProjectChat,
+        onDeleted: _showProjectChats,
+      );
     }
   }
 
@@ -454,7 +492,8 @@ class HomeShellState extends State<HomeShell> {
   }
 
   /// Back leaves the app only from the Chat tab's chat list.
-  bool get _atRoot => _tab == 0 && !_chatOpen && !_terminal.visible && !subAgentOpen;
+  bool get _atRoot =>
+      _tab == 0 && !_chatOpen && !_terminal.visible && !subAgentOpen;
 
   void _back() {
     if (_terminal.visible) return _closeTerminal();
@@ -496,7 +535,10 @@ class HomeShellState extends State<HomeShell> {
           },
         );
       }
-      return ProjectsScreen(onOpen: (p) => openProject(p), onBrowse: (p) => openProject(p, files: true));
+      return ProjectsScreen(
+        onOpen: (p) => openProject(p),
+        onBrowse: (p) => openProject(p, files: true),
+      );
     }
     if (_pane == ProjectPane.files) {
       return ProjectFilesView(
@@ -531,12 +573,15 @@ class HomeShellState extends State<HomeShell> {
       onBack: _showProjectChats,
       emptyState: ChatEmptyState(
         title: 'What should we build?',
-        subtitle: ProjectNames.instance.isUntitled(p) ? 'This project names itself from your first message.' : null,
+        subtitle: ProjectNames.instance.isUntitled(p)
+            ? 'This project names itself from your first message.'
+            : null,
       ),
     );
   }
 
-  String get _contentKey => '$_tab-$_chatOpen-${_project?.name}-${_pane.name}-$_cloneOpen';
+  String get _contentKey =>
+      '$_tab-$_chatOpen-${_project?.name}-${_pane.name}-$_cloneOpen';
 
   /// Tab changes slide in from the side they come from; changes inside a
   /// tab (opening a chat, the files page) fade and scale up softly.
@@ -587,8 +632,18 @@ class HomeShellState extends State<HomeShell> {
   }
 
   List<OcSession> _projectSessions(Project p, List<OcSession> all) {
-    final list = all.where((s) => s.directory == p.guestPath || s.directory.startsWith('${p.guestPath}/')).toList()
-      ..sort((a, b) => (b.updated ?? DateTime(0)).compareTo(a.updated ?? DateTime(0)));
+    final list =
+        all
+            .where(
+              (s) =>
+                  s.directory == p.guestPath ||
+                  s.directory.startsWith('${p.guestPath}/'),
+            )
+            .toList()
+          ..sort(
+            (a, b) =>
+                (b.updated ?? DateTime(0)).compareTo(a.updated ?? DateTime(0)),
+          );
     return list;
   }
 
@@ -598,35 +653,56 @@ class HomeShellState extends State<HomeShell> {
     required bool selected,
     required VoidCallback? onTap,
     required Widget Function(bool hover) builder,
-  }) =>
-      _HoverRow(height: height, padding: padding, selected: selected, onTap: onTap, builder: builder);
+  }) => _HoverRow(
+    height: height,
+    padding: padding,
+    selected: selected,
+    onTap: onTap,
+    builder: builder,
+  );
 
-  Widget _navGhostRow(LucideGlyph glyph, String label, VoidCallback onTap, {String? trailing}) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: _hoverRow(
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          selected: false,
-          onTap: onTap,
-          builder: (_) => Row(children: [
-            LucideIcon(glyph, size: 16, color: AppColors.textSecondary),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, color: AppColors.textPrimary)),
+  Widget _navGhostRow(
+    LucideGlyph glyph,
+    String label,
+    VoidCallback onTap, {
+    String? trailing,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    child: _hoverRow(
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      selected: false,
+      onTap: onTap,
+      builder: (_) => Row(
+        children: [
+          LucideIcon(glyph, size: 16, color: AppColors.textSecondary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 14, color: AppColors.textPrimary),
             ),
-            if (trailing != null)
-              Text(trailing, style: TextStyle(fontSize: 10, color: AppColors.textTertiary)),
-          ]),
-        ),
-      );
+          ),
+          if (trailing != null)
+            Text(
+              trailing,
+              style: TextStyle(fontSize: 10, color: AppColors.textTertiary),
+            ),
+        ],
+      ),
+    ),
+  );
 
-  Widget _taskRow(OcSession s, {required bool nested, required VoidCallback onTap}) {
+  Widget _taskRow(
+    OcSession s, {
+    required bool nested,
+    required VoidCallback onTap,
+  }) {
     final busy = _agent.store.isBusy(s.id);
-    final selected = (_tab == 0 && _chatSid == s.id) || (_tab == 1 && _projSid == s.id);
+    final selected =
+        (_tab == 0 && _chatSid == s.id) || (_tab == 1 && _projSid == s.id);
     return Padding(
       padding: EdgeInsets.only(left: nested ? 26 : 8, right: 8),
       child: _hoverRow(
@@ -634,44 +710,65 @@ class HomeShellState extends State<HomeShell> {
         padding: const EdgeInsets.only(left: 10, right: 4),
         selected: selected,
         onTap: onTap,
-        builder: (hover) => Row(children: [
-          if (busy) ...[
-            SizedBox(
-              width: 12,
-              height: 12,
-              child: CircularProgressIndicator(strokeWidth: 1.6, color: AppColors.textSecondary),
-            ),
-            const SizedBox(width: 6),
-          ] else if (ChatMeta.instance.pinned.contains(s.id)) ...[
-            LucideIcon(LucideGlyph.pin, size: 12, color: AppColors.textTertiary),
-            const SizedBox(width: 6),
-          ],
-          Expanded(
-            child: Text(s.title,
+        builder: (hover) => Row(
+          children: [
+            if (busy) ...[
+              SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.6,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(width: 6),
+            ] else if (ChatMeta.instance.pinned.contains(s.id)) ...[
+              LucideIcon(
+                LucideGlyph.pin,
+                size: 12,
+                color: AppColors.textTertiary,
+              ),
+              const SizedBox(width: 6),
+            ],
+            Expanded(
+              child: Text(
+                s.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    fontSize: 14,
-                    color: selected ? AppColors.textPrimary : AppColors.textSecondary)),
-          ),
-          const SizedBox(width: 8),
-          if (hover)
-            _iconBtn(LucideGlyph.ellipsis, 'Chat options', () {
-              showChatOptionsSheet(context, s.id,
-                  onOpenSession: (id) => openChat(id), onDeleted: _closeChat);
-            })
-          else
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: Text(_ago(s.updated),
-                  style: TextStyle(fontSize: 12, color: AppColors.textTertiary)),
+                  fontSize: 14,
+                  color: selected
+                      ? AppColors.textPrimary
+                      : AppColors.textSecondary,
+                ),
+              ),
             ),
-        ]),
+            const SizedBox(width: 8),
+            if (hover)
+              _iconBtn(LucideGlyph.ellipsis, 'Chat options', () {
+                showChatOptionsSheet(
+                  context,
+                  s.id,
+                  onOpenSession: (id) => openChat(id),
+                  onDeleted: _closeChat,
+                );
+              })
+            else
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Text(
+                  _ago(s.updated),
+                  style: TextStyle(fontSize: 12, color: AppColors.textTertiary),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _iconBtn(LucideGlyph glyph, String tooltip, VoidCallback onTap) => Tooltip(
+  Widget _iconBtn(LucideGlyph glyph, String tooltip, VoidCallback onTap) =>
+      Tooltip(
         message: tooltip,
         child: InkWell(
           borderRadius: BorderRadius.circular(6),
@@ -679,7 +776,13 @@ class HomeShellState extends State<HomeShell> {
           child: SizedBox(
             width: 24,
             height: 24,
-            child: Center(child: LucideIcon(glyph, size: 14, color: AppColors.textSecondary)),
+            child: Center(
+              child: LucideIcon(
+                glyph,
+                size: 14,
+                color: AppColors.textSecondary,
+              ),
+            ),
           ),
         ),
       );
@@ -687,244 +790,400 @@ class HomeShellState extends State<HomeShell> {
   Widget _projectNode(Project p, List<OcSession> all) {
     final sessions = _projectSessions(p, all)
         .where((s) => !ChatMeta.instance.archived.contains(s.id))
-        .where((s) => _sidebarQuery.isEmpty || s.title.toLowerCase().contains(_sidebarQuery))
+        .where(
+          (s) =>
+              _sidebarQuery.isEmpty ||
+              s.title.toLowerCase().contains(_sidebarQuery),
+        )
         .toList();
-    final expanded = _expandedProjects.contains(p.name) || _sidebarQuery.isNotEmpty;
+    final expanded =
+        _expandedProjects.contains(p.name) || _sidebarQuery.isNotEmpty;
     final isOpen = _tab == 1 && _project?.name == p.name;
     final showAll = _showAllTasks.contains(p.name);
     final visible = showAll ? sessions : sessions.take(5).toList();
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: _hoverRow(
-          height: 32,
-          padding: const EdgeInsets.only(left: 4, right: 4),
-          selected: isOpen && _pane != ProjectPane.chat,
-          onTap: () => setState(() {
-            expanded ? _expandedProjects.remove(p.name) : _expandedProjects.add(p.name);
-          }),
-          builder: (hover) => Row(children: [
-            LucideIcon(expanded ? LucideGlyph.chevronDown : LucideGlyph.chevronRight,
-                size: 14, color: AppColors.textTertiary),
-            const SizedBox(width: 2),
-            LucideIcon(expanded ? LucideGlyph.folderOpen : LucideGlyph.folder,
-                size: 16, color: AppColors.textSecondary),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(ProjectNames.instance.display(p),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: _hoverRow(
+            height: 32,
+            padding: const EdgeInsets.only(left: 4, right: 4),
+            selected: isOpen && _pane != ProjectPane.chat,
+            onTap: () => setState(() {
+              expanded
+                  ? _expandedProjects.remove(p.name)
+                  : _expandedProjects.add(p.name);
+            }),
+            builder: (hover) => Row(
+              children: [
+                LucideIcon(
+                  expanded ? LucideGlyph.chevronDown : LucideGlyph.chevronRight,
+                  size: 14,
+                  color: AppColors.textTertiary,
+                ),
+                const SizedBox(width: 2),
+                LucideIcon(
+                  expanded ? LucideGlyph.folderOpen : LucideGlyph.folder,
+                  size: 16,
+                  color: AppColors.textSecondary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    ProjectNames.instance.display(p),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: isOpen ? FontWeight.w600 : FontWeight.w400,
-                      color: isOpen ? AppColors.textPrimary : AppColors.textSecondary)),
+                      color: isOpen
+                          ? AppColors.textPrimary
+                          : AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+                if (hover) ...[
+                  _iconBtn(LucideGlyph.ellipsis, 'Project settings', () {
+                    showProjectSettingsSheet(
+                      context,
+                      p,
+                      onDeleted: _exitProject,
+                    );
+                  }),
+                  _iconBtn(
+                    LucideGlyph.listTree,
+                    'Files',
+                    () => openProject(p, files: true),
+                  ),
+                  _iconBtn(
+                    LucideGlyph.messageCirclePlus,
+                    'New chat in project',
+                    () => openProject(p, initialText: ''),
+                  ),
+                ] else if (sessions.any((s) => _agent.store.isBusy(s.id)))
+                  Container(
+                    width: 6,
+                    height: 6,
+                    margin: const EdgeInsets.only(right: 8),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF0B7FFF),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+              ],
             ),
-            if (hover) ...[
-              _iconBtn(LucideGlyph.ellipsis, 'Project settings', () {
-                showProjectSettingsSheet(context, p, onDeleted: _exitProject);
-              }),
-              _iconBtn(LucideGlyph.listTree, 'Files', () => openProject(p, files: true)),
-              _iconBtn(LucideGlyph.messageCirclePlus, 'New chat in project',
-                  () => openProject(p, initialText: '')),
-            ] else if (sessions.any((s) => _agent.store.isBusy(s.id)))
-              Container(
-                width: 6,
-                height: 6,
-                margin: const EdgeInsets.only(right: 8),
-                decoration: const BoxDecoration(color: Color(0xFF0B7FFF), shape: BoxShape.circle),
-              ),
-          ]),
+          ),
         ),
-      ),
-      if (expanded) ...[
-        if (sessions.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(44, 4, 12, 6),
-            child: Text('No chats yet',
-                style: TextStyle(fontSize: 13, color: AppColors.textTertiary)),
-          ),
-        for (final s in visible)
-          _taskRow(s, nested: true, onTap: () => openProject(p, sessionId: s.id)),
-        if (sessions.length > 5 && !showAll)
-          Padding(
-            padding: const EdgeInsets.only(left: 36),
-            child: TextButton(
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        if (expanded) ...[
+          if (sessions.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(44, 4, 12, 6),
+              child: Text(
+                'No chats yet',
+                style: TextStyle(fontSize: 13, color: AppColors.textTertiary),
               ),
-              onPressed: () => setState(() => _showAllTasks.add(p.name)),
-              child: Text('Show ${sessions.length - 5} more',
-                  style: TextStyle(fontSize: 13, color: AppColors.textTertiary)),
             ),
-          ),
+          for (final s in visible)
+            _taskRow(
+              s,
+              nested: true,
+              onTap: () => openProject(p, sessionId: s.id),
+            ),
+          if (sessions.length > 5 && !showAll)
+            Padding(
+              padding: const EdgeInsets.only(left: 36),
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => setState(() => _showAllTasks.add(p.name)),
+                child: Text(
+                  'Show ${sessions.length - 5} more',
+                  style: TextStyle(fontSize: 13, color: AppColors.textTertiary),
+                ),
+              ),
+            ),
+        ],
       ],
-    ]);
+    );
   }
 
-  Widget _sectionHeader(String label, {List<Widget> actions = const []}) => Padding(
+  Widget _sectionHeader(String label, {List<Widget> actions = const []}) =>
+      Padding(
         padding: const EdgeInsets.fromLTRB(8, 14, 8, 4),
-        child: Row(children: [
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Text(label,
+        child: Row(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Text(
+                  label,
                   style: TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.textSecondary)),
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
             ),
-          ),
-          ...actions,
-        ]),
+            ...actions,
+          ],
+        ),
       );
 
   Widget _desktopSidebar() => Container(
-        width: 264,
-        color: AppColors.drawer,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Top navigation, ZCode order: New task, Automations, Skills.
-            Padding(
-              padding: const EdgeInsets.only(top: 12, bottom: 4),
-              child: Column(children: [
-                _navGhostRow(LucideGlyph.messageCirclePlus, 'New task', () => openChat(null),
-                    trailing: 'Ctrl+N'),
-                _navGhostRow(LucideGlyph.calendarClock, 'Automations', () {
-                  Navigator.of(context)
-                      .push(MaterialPageRoute(builder: (_) => const AutomationsScreen()));
-                }),
-                _navGhostRow(LucideGlyph.blocks, 'Skills', () {
-                  Navigator.of(context)
-                      .push(MaterialPageRoute(builder: (_) => const SkillsScreen()));
-                }),
-              ]),
-            ),
-            Expanded(
-              child: ListenableBuilder(
-                listenable: Listenable.merge(
-                    [_agent.store, ChatMeta.instance, ProjectService.projects, ProjectNames.instance]),
-                builder: (context, _) {
-                  final all = _agent.store.rootSessions;
-                  final projects = ProjectService.projects.value ?? const <Project>[];
-                  final home = all
-                      .where((s) => s.directory.isEmpty || !s.directory.startsWith('/root/projects/'))
+    width: 264,
+    color: AppColors.drawer,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Brand row — saaf, chhota, koi shor nahi.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 12, 2),
+          child: Row(
+            children: [
+              const MarkLogo(size: 20),
+              const SizedBox(width: 8),
+              Text(
+                'Mark',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.2,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(width: 7),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceHigh,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Text(
+                  'Desktop',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Top navigation, ZCode order: New task, Automations, Skills.
+        Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 4),
+          child: Column(
+            children: [
+              _navGhostRow(
+                LucideGlyph.messageCirclePlus,
+                'New task',
+                () => openChat(null),
+                trailing: 'Ctrl+N',
+              ),
+              _navGhostRow(LucideGlyph.calendarClock, 'Automations', () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const AutomationsScreen()),
+                );
+              }),
+              _navGhostRow(LucideGlyph.blocks, 'Skills', () {
+                Navigator.of(
+                  context,
+                ).push(MaterialPageRoute(builder: (_) => const SkillsScreen()));
+              }),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListenableBuilder(
+            listenable: Listenable.merge([
+              _agent.store,
+              ChatMeta.instance,
+              ProjectService.projects,
+              ProjectNames.instance,
+            ]),
+            builder: (context, _) {
+              final all = _agent.store.rootSessions;
+              final projects =
+                  ProjectService.projects.value ?? const <Project>[];
+              final home =
+                  all
+                      .where(
+                        (s) =>
+                            s.directory.isEmpty ||
+                            !s.directory.startsWith('/root/projects/'),
+                      )
                       .where((s) => !ChatMeta.instance.archived.contains(s.id))
-                      .where((s) =>
-                          _sidebarQuery.isEmpty || s.title.toLowerCase().contains(_sidebarQuery))
+                      .where(
+                        (s) =>
+                            _sidebarQuery.isEmpty ||
+                            s.title.toLowerCase().contains(_sidebarQuery),
+                      )
                       .toList()
                     ..sort((a, b) {
                       final pa = ChatMeta.instance.pinned.contains(a.id);
                       final pb = ChatMeta.instance.pinned.contains(b.id);
                       if (pa != pb) return pa ? -1 : 1;
-                      return (b.updated ?? DateTime(0)).compareTo(a.updated ?? DateTime(0));
+                      return (b.updated ?? DateTime(0)).compareTo(
+                        a.updated ?? DateTime(0),
+                      );
                     });
-                  return ListView(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    children: [
-                      _sectionHeader('Projects', actions: [
-                        _iconBtn(LucideGlyph.search, 'Search', () {
-                          setState(() {
-                            _sidebarSearchOpen = !_sidebarSearchOpen;
-                            if (!_sidebarSearchOpen) {
-                              _sidebarQuery = '';
-                              _sidebarSearchCtrl.clear();
-                            }
-                          });
-                        }),
-                        _iconBtn(LucideGlyph.plus, 'New project', newProjectFlow),
-                      ]),
-                      if (_sidebarSearchOpen)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-                          child: TextField(
-                            controller: _sidebarSearchCtrl,
-                            autofocus: true,
-                            style: TextStyle(fontSize: 14, color: AppColors.textPrimary),
-                            decoration: InputDecoration(
-                              hintText: 'Search chats',
-                              hintStyle: TextStyle(fontSize: 14, color: AppColors.textTertiary),
-                              isDense: true,
-                              filled: true,
-                              fillColor: AppColors.surface,
-                              contentPadding:
-                                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                                borderSide: BorderSide(color: AppColors.border),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                                borderSide: BorderSide(color: AppColors.border),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                                borderSide: BorderSide(color: AppColors.border),
-                              ),
-                            ),
-                            onChanged: (v) =>
-                                setState(() => _sidebarQuery = v.trim().toLowerCase()),
+              return ListView(
+                padding: const EdgeInsets.only(bottom: 12),
+                children: [
+                  _sectionHeader(
+                    'Projects',
+                    actions: [
+                      _iconBtn(LucideGlyph.search, 'Search', () {
+                        setState(() {
+                          _sidebarSearchOpen = !_sidebarSearchOpen;
+                          if (!_sidebarSearchOpen) {
+                            _sidebarQuery = '';
+                            _sidebarSearchCtrl.clear();
+                          }
+                        });
+                      }),
+                      _iconBtn(LucideGlyph.plus, 'New project', newProjectFlow),
+                    ],
+                  ),
+                  if (_sidebarSearchOpen)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                      child: TextField(
+                        controller: _sidebarSearchCtrl,
+                        autofocus: true,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: AppColors.textPrimary,
+                        ),
+                        decoration: InputDecoration(
+                          hintText: 'Search chats',
+                          hintStyle: TextStyle(
+                            fontSize: 14,
+                            color: AppColors.textTertiary,
+                          ),
+                          isDense: true,
+                          filled: true,
+                          fillColor: AppColors.surface,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(color: AppColors.border),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(color: AppColors.border),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(color: AppColors.border),
                           ),
                         ),
-                      if (projects.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 4, 16, 6),
-                          child: Text('No projects yet. Use + to start one.',
-                              style: TextStyle(fontSize: 13, color: AppColors.textTertiary)),
+                        onChanged: (v) => setState(
+                          () => _sidebarQuery = v.trim().toLowerCase(),
                         ),
-                      for (final p in projects) _projectNode(p, all),
-                      _sectionHeader('Chats'),
-                      if (home.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 4, 16, 6),
-                          child: Text(
-                              _agent.store.sessionsLoaded ? 'No chats yet' : 'Loading chats…',
-                              style: TextStyle(fontSize: 13, color: AppColors.textTertiary)),
+                      ),
+                    ),
+                  if (projects.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 4, 16, 6),
+                      child: Text(
+                        'No projects yet. Use + to start one.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.textTertiary,
                         ),
-                      for (final s in home.take(30))
-                        _taskRow(s, nested: false, onTap: () => openChat(s.id)),
-                    ],
-                  );
-                },
-              ),
-            ),
-            // Footer: profile + terminal + settings, like ZCode's footer.
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 12, 14),
-              child: Row(children: [
-                ValueListenableBuilder<String>(
-                  valueListenable: ProfileStore.instance,
-                  builder: (_, name, _) => Row(mainAxisSize: MainAxisSize.min, children: [
+                      ),
+                    ),
+                  for (final p in projects) _projectNode(p, all),
+                  _sectionHeader('Chats'),
+                  if (home.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 4, 16, 6),
+                      child: Text(
+                        _agent.store.sessionsLoaded
+                            ? 'No chats yet'
+                            : 'Loading chats…',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.textTertiary,
+                        ),
+                      ),
+                    ),
+                  for (final s in home.take(30))
+                    _taskRow(s, nested: false, onTap: () => openChat(s.id)),
+                ],
+              );
+            },
+          ),
+        ),
+        // Footer: profile + terminal + settings, like ZCode's footer.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 12, 14),
+          child: Row(
+            children: [
+              ValueListenableBuilder<String>(
+                valueListenable: ProfileStore.instance,
+                builder: (_, name, _) => Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     CircleAvatar(
                       radius: 13,
                       backgroundColor: AppColors.surfaceHigh,
-                      child: Text(ProfileStore.instance.initial,
-                          style: TextStyle(fontSize: 12, color: AppColors.textPrimary)),
+                      child: Text(
+                        ProfileStore.instance.initial,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 8),
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 110),
-                      child: Text(name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textPrimary)),
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
                     ),
-                  ]),
+                  ],
                 ),
-                const Spacer(),
-                _iconBtn(LucideGlyph.terminal, 'Terminal', () => _terminal.open()),
-                _iconBtn(LucideGlyph.settings, 'Settings', () {
-                  Navigator.of(context)
-                      .push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
-                }),
-              ]),
-            ),
-          ],
+              ),
+              const Spacer(),
+              _iconBtn(
+                LucideGlyph.terminal,
+                'Terminal',
+                () => _terminal.open(),
+              ),
+              _iconBtn(LucideGlyph.settings, 'Settings', () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                );
+              }),
+            ],
+          ),
         ),
-      );
+      ],
+    ),
+  );
 
   Widget _desktopCenter() {
     if (_tab == 0) {
@@ -941,15 +1200,22 @@ class HomeShellState extends State<HomeShell> {
     }
     if (_project == null && !_cloneOpen) {
       return Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const MarkLogo(size: 44),
-          const SizedBox(height: 16),
-          const Text('What should we build?',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          Text('Pick a project on the left, or start a new task.',
-              style: TextStyle(fontSize: 14, color: AppColors.textSecondary)),
-        ]),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const MarkLogo(size: 44),
+            const SizedBox(height: 16),
+            const Text(
+              'What should we build?',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Pick a project on the left, or start a new task.',
+              style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
+            ),
+          ],
+        ),
       );
     }
     return _projectsTab();
@@ -971,18 +1237,29 @@ class HomeShellState extends State<HomeShell> {
         children: [
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
-            child: Text('Files', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            child: Text(
+              'Files',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
           ),
           Expanded(
             child: p != null && _pane != ProjectPane.files
-                ? ProjectFilesView(project: p, onChats: _showProjectChats, onFileChanged: (_) {})
+                ? ProjectFilesView(
+                    project: p,
+                    onChats: _showProjectChats,
+                    onFileChanged: (_) {},
+                  )
                 : Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(
                       p == null
                           ? 'Open a project and its files will live here, next to the chat.'
                           : 'Files are open in the center pane.',
-                      style: TextStyle(fontSize: 13, height: 1.5, color: AppColors.textSecondary),
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.5,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
                   ),
           ),
@@ -991,6 +1268,122 @@ class HomeShellState extends State<HomeShell> {
     );
   }
 
+  /// OpenCode-IDE jaisa saaf header: session title, model pill,
+  /// engine haal, terminal/settings. Koi bara button nahi.
+  Widget _desktopHeader() => ListenableBuilder(
+    listenable: Listenable.merge([_agent, _agent.store, _agent.server]),
+    builder: (context, _) {
+      final sid = _tab == 0 ? _chatSid : _projSid;
+      final title = sid == null
+          ? (_project == null
+                ? 'New task'
+                : ProjectNames.instance.display(_project!))
+          : (_agent.store.session(sid)?.title ?? 'Chat');
+      final model = _agent.selectedModel?.name ?? 'OpenRouter Free (auto)';
+      final running = _agent.server.isRunning;
+      final busy = sid != null && _agent.store.isBusy(sid);
+      return Container(
+        height: 46,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: AppColors.border)),
+        ),
+        child: Row(
+          children: [
+            Flexible(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: busy
+                          ? AppColors.warning
+                          : running
+                          ? AppColors.success
+                          : AppColors.textTertiary,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    model,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Spacer(),
+            Text(
+              busy
+                  ? 'Working'
+                  : running
+                  ? 'Engine ready'
+                  : 'Engine off',
+              style: TextStyle(fontSize: 11.5, color: AppColors.textTertiary),
+            ),
+            const SizedBox(width: 6),
+            _iconBtn(LucideGlyph.terminal, 'Terminal', () => _terminal.open()),
+            _iconBtn(LucideGlyph.settings, 'Settings', () {
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+            }),
+          ],
+        ),
+      );
+    },
+  );
+
+  /// Neeche patli status strip: asal workspace + free models ka usool.
+  Widget _desktopStatusBar() => Container(
+    height: 27,
+    padding: const EdgeInsets.symmetric(horizontal: 16),
+    decoration: BoxDecoration(
+      color: AppColors.drawer,
+      border: Border(top: BorderSide(color: AppColors.border)),
+    ),
+    child: Row(
+      children: [
+        LucideIcon(LucideGlyph.folder, size: 12, color: AppColors.textTertiary),
+        const SizedBox(width: 6),
+        Text(
+          '~/Mark/projects',
+          style: TextStyle(fontSize: 11, color: AppColors.textTertiary),
+        ),
+        const Spacer(),
+        Text(
+          'OpenRouter · Free models only',
+          style: TextStyle(fontSize: 11, color: AppColors.textTertiary),
+        ),
+      ],
+    ),
+  );
+
   Widget _desktopShell(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     return PopScope(
@@ -998,46 +1391,59 @@ class HomeShellState extends State<HomeShell> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
-      child: Stack(children: [
-        Scaffold(
-          backgroundColor: AppColors.drawer,
-          body: MediaQuery(
-            data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero),
-            child: Row(children: [
-              _desktopSidebar(),
-              Expanded(
-                child: Container(
-                  margin: EdgeInsets.fromLTRB(0, 4, width >= 1280 ? 4 : 4, 4),
-                  decoration: BoxDecoration(
-                    color: AppColors.background,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 860),
-                      child: _desktopCenter(),
+      child: Stack(
+        children: [
+          Scaffold(
+            backgroundColor: AppColors.drawer,
+            body: MediaQuery(
+              data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero),
+              child: Row(
+                children: [
+                  _desktopSidebar(),
+                  Expanded(
+                    child: Container(
+                      margin: const EdgeInsets.fromLTRB(0, 4, 4, 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.background,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        children: [
+                          _desktopHeader(),
+                          Expanded(
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 860,
+                                ),
+                                child: _desktopCenter(),
+                              ),
+                            ),
+                          ),
+                          _desktopStatusBar(),
+                        ],
+                      ),
                     ),
                   ),
-                ),
+                  if (width >= 1280) _desktopSidePane(),
+                ],
               ),
-              if (width >= 1280) _desktopSidePane(),
-            ]),
-          ),
-        ),
-        if (_terminal.mounted)
-          Offstage(
-            offstage: !_terminal.visible,
-            child: TickerMode(
-              enabled: _terminal.visible,
-              child: TerminalScreen(onClose: _closeTerminal),
             ),
           ),
-      ]),
+          if (_terminal.mounted)
+            Offstage(
+              offstage: !_terminal.visible,
+              child: TickerMode(
+                enabled: _terminal.visible,
+                child: TerminalScreen(onClose: _closeTerminal),
+              ),
+            ),
+        ],
+      ),
     );
   }
-
 
   @override
   Widget build(BuildContext context) {
@@ -1073,16 +1479,30 @@ class HomeShellState extends State<HomeShell> {
                       Positioned.fill(
                         child: MediaQuery(
                           // Content runs under the floating bar; lists pad by this.
-                          data: mq.copyWith(padding: mq.padding.copyWith(top: top + 60)),
+                          data: mq.copyWith(
+                            padding: mq.padding.copyWith(top: top + 60),
+                          ),
                           child: GestureDetector(
                             behavior: HitTestBehavior.translucent,
-                            onHorizontalDragUpdate: _swipeEnabled ? _onDragUpdate : null,
-                            onHorizontalDragEnd: _swipeEnabled ? _onDragEnd : null,
-                            onHorizontalDragCancel: _swipeEnabled ? () => setState(() => _dragDx = 0) : null,
+                            onHorizontalDragUpdate: _swipeEnabled
+                                ? _onDragUpdate
+                                : null,
+                            onHorizontalDragEnd: _swipeEnabled
+                                ? _onDragEnd
+                                : null,
+                            onHorizontalDragCancel: _swipeEnabled
+                                ? () => setState(() => _dragDx = 0)
+                                : null,
                             child: AnimatedContainer(
-                              duration: Duration(milliseconds: _dragDx == 0 ? 200 : 0),
+                              duration: Duration(
+                                milliseconds: _dragDx == 0 ? 200 : 0,
+                              ),
                               curve: Curves.easeOutCubic,
-                              transform: Matrix4.translationValues(_dragDx * 0.35, 0, 0),
+                              transform: Matrix4.translationValues(
+                                _dragDx * 0.35,
+                                0,
+                                0,
+                              ),
                               child: AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 240),
                                 switchInCurve: Curves.easeOutCubic,
@@ -1103,20 +1523,28 @@ class HomeShellState extends State<HomeShell> {
                       // A sub agent's page, over the screen it was opened from.
                       Positioned.fill(
                         child: MediaQuery(
-                          data: mq.copyWith(padding: mq.padding.copyWith(top: top + 60)),
+                          data: mq.copyWith(
+                            padding: mq.padding.copyWith(top: top + 60),
+                          ),
                           child: IgnorePointer(
                             ignoring: !subAgentOpen,
                             child: AnimatedSwitcher(
                               duration: const Duration(milliseconds: 320),
-                              reverseDuration: const Duration(milliseconds: 220),
+                              reverseDuration: const Duration(
+                                milliseconds: 220,
+                              ),
                               transitionBuilder: subAgentTransition,
                               child: subAgentOpen
                                   ? SubAgentPage(
-                                      key: ValueKey('sub-${_subTask!.callId}-${_subTask!.id}'),
+                                      key: ValueKey(
+                                        'sub-${_subTask!.callId}-${_subTask!.id}',
+                                      ),
                                       task: _subTask!,
                                       childId: _subChild,
                                     )
-                                  : const SizedBox.shrink(key: ValueKey('no-sub')),
+                                  : const SizedBox.shrink(
+                                      key: ValueKey('no-sub'),
+                                    ),
                             ),
                           ),
                         ),
@@ -1140,7 +1568,10 @@ class HomeShellState extends State<HomeShell> {
                           leading: _leading,
                           onLeading: _onLeading,
                           onSidebar: _sidebarIsFirst ? _onSidebar : null,
-                          sidebarActive: _tab == 1 && _project != null && _pane == ProjectPane.files,
+                          sidebarActive:
+                              _tab == 1 &&
+                              _project != null &&
+                              _pane == ProjectPane.files,
                           sidebarBack: _sidebarBackTooltip != null,
                           sidebarTooltip: _sidebarBackTooltip,
                         ),
@@ -1205,8 +1636,8 @@ class _HoverRowState extends State<_HoverRow> {
     final bg = widget.selected
         ? AppColors.surfaceHigh
         : _hover
-            ? AppColors.surface
-            : Colors.transparent;
+        ? AppColors.surface
+        : Colors.transparent;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),

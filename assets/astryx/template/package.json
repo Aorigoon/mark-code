@@ -1,0 +1,14 @@
+{
+  "name": "mark-astryx-app",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": { "dev": "next dev", "build": "next build", "start": "next start" },
+  "dependencies": {
+    "@astryxdesign/core": "file:./vendor/astryxdesign-core-0.7.34.tgz",
+    "@astryxdesign/theme-neutral": "file:./vendor/astryxdesign-theme-neutral-0.7.34.tgz",
+    "next": "16.1.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": { "@types/react": "^19.2.0", "typescript": "^5.9.3" }
+}

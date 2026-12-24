@@ -101,7 +101,12 @@ class SseEventStream {
         if (res.statusCode != 200) throw StateError('SSE HTTP ${res.statusCode}');
         state.value = SseState.connected;
         backoff = const Duration(milliseconds: 500);
-        await for (final frame in SseParser.parse(res.stream)) {
+        // Heartbeat har 15s aata hai; 40s khaamoshi = connection chup-chaap
+        // mar gaya (phone sleep / half-open socket). Timeout par reconnect
+        // hota hai aur resync jawab screen par le aata hai — pehle stream
+        // hamesha ke liye latki rehti thi aur Working atka rehta tha.
+        await for (final frame in SseParser.parse(
+            res.stream.timeout(const Duration(seconds: 40)))) {
           if (gen != _generation) break;
           try {
             final event = OcEvent.fromJson(jsonDecode(frame.data));

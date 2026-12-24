@@ -42,12 +42,44 @@ String _resolve(ToolContext ctx, String path) {
   }
   final guestRoot = ctx.guestWorkspaceDir ?? workspace;
   throw ArgumentError(
-    'Path workspace ke bahar hai: $path. Sirf workspace-relative paths '
-    '(jaise index.html, lib/main.dart) ya workspace ka absolute path '
-    '($guestRoot/...) use karo — root-absolute paths (jaise /index.html) '
-    'nahi chalte. Dobara sahi path se try karo.',
+    'Path workspace ke bahar hai: $path.\n${workspaceListing(ctx)}\n'
+    'Sirf workspace-relative paths (jaise index.html, lib/main.dart) '
+    'ya workspace ka absolute path ($guestRoot/...) use karo. Farzi '
+    'path mat banao — pehle list_files (path ".") se asal files dekho.',
   );
 }
+
+/// Workspace ki asal listing (top level, capped) — error ke saath jati
+/// hai taake agent andaze ke path banane ke bajaye asal files dekhe.
+String workspaceListing(ToolContext ctx) {
+  final guest = ctx.guestWorkspaceDir ?? ctx.workspaceDir;
+  try {
+    final entries = Directory(ctx.workspaceDir).listSync()
+      ..sort((a, b) => a.path.compareTo(b.path));
+    if (entries.isEmpty) return 'Workspace ($guest) khaali hai.';
+    final names = entries
+        .take(40)
+        .map((e) {
+          final n = e.uri.pathSegments.where((s) => s.isNotEmpty).last;
+          return e is Directory ? '$n/' : n;
+        })
+        .join(', ');
+    final more = entries.length > 40 ? ' … (${entries.length - 40} aur)' : '';
+    return 'Asal workspace: $guest\nUs ke andar hai: $names$more';
+  } catch (_) {
+    return 'Asal workspace: $guest';
+  }
+}
+
+/// File/dir na mile to sirf "nahi mili" nahi — asal workspace + listing
+/// + hidayat, taake agent sahi path khud dhoondhe, wohi ghalat path
+/// dobara try na kare aur farzi /root/projects/... path na banaye.
+String notFoundMessage(ToolContext ctx, String kind, Object? path) =>
+    '$kind nahi mili: $path\n${workspaceListing(ctx)}\n'
+    'Yehi path dobara try mat karo. Pehle list_files (path ".") ya '
+    'glob se asal files dekho, phir workspace-relative path use karo '
+    '(jaise script.js ya lib/main.dart). Workspace se bahar ka ya '
+    'andaze ka absolute path mat banao.';
 
 /// ChatBridge.slug jaisa rule (app se match karta hai) — bridge file
 /// ke key ke liye.
@@ -136,7 +168,7 @@ class ReadFileTool extends Tool {
       final full = _resolve(ctx, args['path'] as String);
       final file = File(full);
       if (!await file.exists()) {
-        return ToolResult.fail('File nahi mili: ${args['path']}');
+        return ToolResult.fail(notFoundMessage(ctx, 'File', args['path']));
       }
       final lines = await file.readAsLines();
       final offset = (args['offset'] as num?)?.toInt() ?? 1;
@@ -222,7 +254,7 @@ class EditFileTool extends Tool {
       final full = _resolve(ctx, args['path'] as String);
       final file = File(full);
       if (!await file.exists()) {
-        return ToolResult.fail('File nahi mili: ${args['path']}');
+        return ToolResult.fail(notFoundMessage(ctx, 'File', args['path']));
       }
       final content = await file.readAsString();
       final oldText = args['old_text'] as String;
@@ -319,7 +351,7 @@ class ListFilesTool extends Tool {
       final full = _resolve(ctx, rel);
       final dir = Directory(full);
       if (!await dir.exists()) {
-        return ToolResult.fail('Directory nahi mili: $rel');
+        return ToolResult.fail(notFoundMessage(ctx, 'Directory', rel));
       }
       final out = StringBuffer();
       await for (final e in dir.list(recursive: false)) {
@@ -414,7 +446,7 @@ class SearchTextTool extends Tool {
         } else {
           final root = Directory(full);
           if (!await root.exists()) {
-            return ToolResult.fail('Directory nahi mili: $scope');
+            return ToolResult.fail(notFoundMessage(ctx, 'Directory', scope));
           }
           await for (final e in root.list(
             recursive: true,
@@ -634,6 +666,28 @@ class AskUserTool extends Tool {
   @override
   Future<ToolResult> execute(Map<String, Object?> args, ToolContext ctx) async {
     final question = (args['question'] as String?)?.trim() ?? '';
+    // Rate limit / model choice par user se sawal kabhi nahi — engine
+    // khud free model badal deta hai. Paid models (gpt-4, gpt-3.5,
+    // llama-3-8b waghera) suggest karna bhi band hai; ye sawal card
+    // banne se pehle yahin ruk jata hai.
+    final allText = '$question ${args['detail'] ?? ''} ${args['options']}'
+        .toLowerCase();
+    final paidModel = RegExp(
+      r'gpt-3\.5|gpt-4(?!o-mini:free)|llama-3-8b|claude|gemini-pro|paid model',
+    ).hasMatch(allText);
+    final modelChoice =
+        allText.contains('rate limit') ||
+        allText.contains('which model') ||
+        allText.contains('model choose') ||
+        allText.contains('model chuno');
+    if (paidModel || modelChoice) {
+      return const ToolResult.fail(
+        'Ye sawal user se nahi poochhna. Rate limit ya model khatam '
+        'hone par engine khud free model (OpenRouter Free Router) par '
+        'chala jata hai — paid model kabhi suggest mat karo. Kaam '
+        'wahin se jaari rakho jahan ruke thay, reset mat ho.',
+      );
+    }
     if (question.isEmpty) {
       return const ToolResult.fail(
         'question khaali hai — sawal likh kar dobara try karo.',

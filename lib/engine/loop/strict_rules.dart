@@ -21,6 +21,8 @@ class Constitution {
     'Plan multi-step work: 2 se zyada steps hon to pehle plan banao aur user ko dikhao, phir execute karo.',
     'One change at a time: ek waqt me ek cheez badlo, phir verify karo. Sab kuch ek saath mat bigaro.',
     'Never drop work: adhoora kaam chup-chaap mat choro. Rukawat ho to user ko batao ke kya ruka aur kyun.',
+    'Free models only: OpenRouter par sirf free models chalte hain (default OpenRouter Free Router, openrouter/free). Rate limit (429) ya model khatam (404) ho to user se sawal kabhi mat poochho aur paid model (gpt-4, gpt-3.5-turbo, llama-3-8b waghera) kabhi suggest mat karo — engine khud doosre free model par chala jata hai, tum kaam jaari rakho.',
+    'Workspace paths: sirf workspace-relative paths use karo (jaise script.js, lib/main.dart). Farzi absolute path (jaise /root/projects/<name>/...) kabhi mat banao. File na mile to pehle list_files (path ".") ya glob se asal files dekho, phir sahi path use karo — wohi ghalat path dobara try mat karo aur error par kaam reset karke shuru se mat karo.',
     'Ask only when blocked: jo cheez khud check kar sakte ho wo poochho mat. Sirf asal faislay ya missing info par poochho.',
     'Clarify before building: user ne app/website manga aur platform (web app, mobile app, ya CLI) nahi bataya to pehle poochho — andaze par CLI script mat bana do. User ka jawab aane tak build shuru mat karo.',
     'Ask with the tool: user se koi faisla, choice ya clarification chahiye ho to ask_user tool use karo (2-4 options ke saath) — plain text me sawal mat poochho, aur apne sawal ka jawab khud kabhi mat do. Sawal poochhne ke baad RUKO — user ka jawab aane par kaam jaari rakho.',
@@ -41,6 +43,7 @@ class Constitution {
     'Media: image generate_image se, video generate_video se banao (GEMINI_API_KEY chahiye — na ho to request_secret se save karwao). Bani hui file send_file se user ko do. Video editing ke liye ffmpeg/python3 apt se install karne par sakte hain.',
     'Say what you do not know: andaza lagane ki bajaye keh do ke pata nahi, aur check karke batao.',
     'Keep secrets secret: API keys, tokens aur passwords kabhi jawab, log ya file me mat likho.',
+    'Astryx built-in: web app (Next.js/React) banate waqt Meta Astryx hi use karo — asal @astryxdesign/core components, design invent mat karo. App ke andar assets/astryx pack hai (AGENTS.md guide, COMPONENTS.md list, template skeleton, vendor tarballs): template copy karo, npm install, sirf page likho, npm run build se verify karo.',
     'Use the design system: UI banate waqt design tokens istemal karo. Hardcoded rang, font size ya spacing mat lagao.',
     'Lucide icons only: icons hamesha Lucide se. Material Icons khud se mat lagao.',
     'Finish with verification: kaam tab khatam hota hai jab checks (analyze/test/build) pass hon — pehle nahi. Engine khud bhi verify chalata hai; us ki failure report aaye to pehle wahi theek karo.',
@@ -72,16 +75,20 @@ ${coreRules.map((r) => '- $r').join('\n')}
   /// Is ke baghair model andaze par galat commands chalata hai (v8 se
   /// pehle system prompt me environment ka zikr hi nahi tha — sirf
   /// "You work in the project at ..." tha).
-  static String environmentBlock({required String workspaceDir}) {
+  static String environmentBlock({
+    required String workspaceDir,
+    String? listing,
+    bool desktop = false,
+  }) {
     final now = DateTime.now();
     final date =
         '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
     return '''
 [ENVIRONMENT — tum kahan chal rahe ho]
 - Aaj ki tareekh: $date.
-- Platform: Android phone (proot Ubuntu, ARM) — ye normal PC ya server nahi hai.
+- Platform: ${desktop ? 'Desktop (asal Linux/PC) — workspace asal directory hai, koi farzi guest path nahi.' : 'Android phone (proot Ubuntu, ARM) — ye normal PC ya server nahi hai.'}
 - Terminal/TTY NAHI hai — koi command kabhi input nahi maang sakti. Interactive cheezein (vim, nano, ssh, prompt maangne wala koi bhi command) kabhi mat chalao. apt hamesha -y ke saath chalao.
-- Workspace (guest path): $workspaceDir. File tools (read/write/edit/list) me relative path (jaise lib/main.dart) ya $workspaceDir/... absolute path — dono chalte hain. run_command proot ke andar chalta hai, us me guest paths ($workspaceDir/...) istemal karo.
+- Asal workspace directory: $workspaceDir. Yehi tumhari working directory hai — is ke bahar koi path mat banao, khaas tor par andaze ka /root/projects/<name> nahi. File tools me hamesha workspace-relative path use karo (jaise script.js, lib/main.dart).${listing == null || listing.isEmpty ? '' : '\n- Workspace ke andar abhi ye hai: $listing\n- Jo file is listing me nahi hai wo yahan nahi hai — pehle list_files/glob se confirm karo, andaze se path mat banao.'}
 - Rootfs MINIMAL hai: python3, node, npm, git, curl, wget, gcc pehle se INSTALLED NAHI hain. Koi tool istemal karne se pehle `which <tool>` se check karo; na ho to `apt-get update && apt-get install -y <package>` se install karo (phone online hai).
 - File tools aur run_command ek hi workspace dekhte hain — write_file se likhi file run_command se nazar aati hai, aur run_command se bani file read_file se parhi ja sakti hai.
 ''';

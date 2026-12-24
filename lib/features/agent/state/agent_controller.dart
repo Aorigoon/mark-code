@@ -59,6 +59,7 @@ class AgentController extends ChangeNotifier {
     selectedModelRef = settings.defaultModel;
     await loadVariants();
     _sse.start();
+    _startBusyPoll();
     watchdog.start();
     if (await server.checkHealth()) {
       await refreshAll();
@@ -130,10 +131,38 @@ class AgentController extends ChangeNotifier {
   /// busy hain un ke messages (warna Working atka rehta hai aur watchdog
   /// khatam shuda run ko dobara shuru kar deta hai).
   Future<void> _resyncAfterConnect() async {
+    // Jo chats disconnect se pehle busy theen un ke messages lazmi dobara
+    // parho — jawab unhi ke beech aaya hota hai aur idle ho chuki chat
+    // purani busy list me nahi aati, is liye pehle jawab screen par
+    // nahi aata tha (app dobara kholne par hi dikhta tha).
+    final wasBusy = store.busySessionIds.toSet();
     await refreshSessions();
-    for (final id in store.busySessionIds) {
+    for (final id in {...wasBusy, ...store.busySessionIds}) {
       unawaited(loadMessages(id));
     }
+  }
+
+  Timer? _busyPoll;
+  bool _polling = false;
+
+  /// SSE zinda ho ya na ho, busy chat ka haal har 5s server se confirm
+  /// karo. Jawab aa chuka ho to messages + idle yahin se screen par aa
+  /// jate hain; Working kabhi atka nahi rehta.
+  void _startBusyPoll() {
+    _busyPoll ??= Timer.periodic(const Duration(seconds: 5), (_) async {
+      if (_polling || store.busySessionIds.isEmpty || !server.isRunning) return;
+      _polling = true;
+      try {
+        final busy = store.busySessionIds.toList();
+        store.setStatuses(await client.sessionStatus());
+        for (final id in busy) {
+          await loadMessages(id);
+        }
+      } catch (_) {
+      } finally {
+        _polling = false;
+      }
+    });
   }
 
   Future<T?> _guard<T>(Future<T> Function() action) async {
@@ -283,10 +312,22 @@ class AgentController extends ChangeNotifier {
     commands = results[1] as List<OcCommand>;
     agents = results[2] as List<OcAgent>;
     mcpServers = results[3] as List<OcMcpServer>;
+    // OpenRouter ka default hamesha Free Router hai — paid selection
+    // purani save ho to bhi free router par gira do.
+    final ref = selectedModelRef ?? '';
+    if (ref.startsWith('openrouter/') &&
+        ref != 'openrouter/openrouter/free' &&
+        !ref.endsWith(':free')) {
+      selectedModelRef = 'openrouter/openrouter/free';
+    }
     if (selectedModel == null) {
-      // Fall back to the server default for the first configured provider.
-      final def = providers.defaults.entries.firstOrNull;
-      selectedModelRef = def == null ? null : '${def.key}/${def.value}';
+      final free = providers.findRef('openrouter/openrouter/free');
+      if (free != null) {
+        selectedModelRef = free.ref;
+      } else {
+        final def = providers.defaults.entries.firstOrNull;
+        selectedModelRef = def == null ? null : '${def.key}/${def.value}';
+      }
     }
     notifyListeners();
   }
@@ -305,6 +346,9 @@ class AgentController extends ChangeNotifier {
 
   void selectModel(OcModel model) {
     selectedModelRef = model.ref;
+    // Save bhi karo — pehle sirf memory me rehta tha, app dobara
+    // khulne par purana/default model wapas aa jata tha.
+    unawaited(settings.setDefaultModel(model.ref));
     notifyListeners();
   }
 

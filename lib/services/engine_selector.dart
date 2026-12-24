@@ -19,6 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../engine/engine_config.dart';
+import '../engine/tools/command_runner.dart';
 import '../engine/server/compat_server.dart';
 import '../engine/tools/tool.dart';
 import 'bootstrap_service.dart';
@@ -48,6 +49,26 @@ extension EngineChoiceLabel on EngineChoice {
 
 /// Shell ke liye ek argument quote karo.
 String _shQuote(String a) => "'${a.replaceAll("'", "'\\''")}'";
+
+/// Desktop par asal workspace: ~/Mark (projects us ke andar). Android
+/// par proot guest paths chalte hain; desktop par koi farzi /root
+/// nahi — agent ko asal directory milti hai.
+bool get _isDesktop => !Platform.isAndroid;
+String get _desktopHome =>
+    '${Platform.environment['HOME'] ?? Directory.current.path}/Mark';
+
+/// Session directory ko desktop ki asal directory me badlo. Purani
+/// chats ke guest paths (/root, /root/projects/<name>) bhi yahin
+/// map hote hain taake purani chat desktop par bhi khule.
+String _desktopDir(String dir) {
+  if (dir == '/root' || dir.isEmpty) return _desktopHome;
+  if (dir.startsWith('/root/projects/')) {
+    return '$_desktopHome/projects/${dir.substring('/root/projects/'.length)}';
+  }
+  if (dir == '/root/projects') return '$_desktopHome/projects';
+  if (dir.startsWith('/root/')) return '$_desktopHome/${dir.substring(6)}';
+  return dir;
+}
 
 /// Lamba chalne wala process proot Linux ke andar (local MCP stdio
 /// servers, LSP servers). Env vars process environment se jate hain —
@@ -249,7 +270,9 @@ class EngineSupervisor extends ChangeNotifier {
       } catch (_) {
         // Support dir na mile to purana behaviour (memory only).
       }
-      final config = const EngineConfig(workspaceDir: '/root/projects');
+      final config = EngineConfig(
+        workspaceDir: _isDesktop ? '$_desktopHome/projects' : '/root/projects',
+      );
       // Custom providers ki file ka host path — bootstrap single-flight
       // hai, is liye yahan pehle se karna sasta hai.
       String? customProvidersPath;
@@ -257,26 +280,37 @@ class EngineSupervisor extends ChangeNotifier {
       String? agentsDir;
       String? hooksFile;
       String? pluginsDir;
-      try {
-        final env = await BootstrapService.bootstrap();
-        customProvidersPath = ProotRunner.hostPath(
-          env,
-          '/root/.mark/custom_providers.json',
-        );
-        mcpConfigPath = ProotRunner.hostPath(
-          env,
-          '/root/.config/opencode/opencode.json',
-        );
-        agentsDir = ProotRunner.hostPath(env, '/root/.config/opencode/agents');
-        hooksFile = ProotRunner.hostPath(
-          env,
-          '/root/.config/opencode/hooks.json',
-        );
-        pluginsDir = ProotRunner.hostPath(
-          env,
-          '/root/.config/opencode/plugins',
-        );
-      } catch (_) {}
+      if (_isDesktop) {
+        customProvidersPath = '$_desktopHome/.mark/custom_providers.json';
+        mcpConfigPath = '$_desktopHome/.config/opencode/opencode.json';
+        agentsDir = '$_desktopHome/.config/opencode/agents';
+        hooksFile = '$_desktopHome/.config/opencode/hooks.json';
+        pluginsDir = '$_desktopHome/.config/opencode/plugins';
+        await Directory('$_desktopHome/projects').create(recursive: true);
+      } else
+        try {
+          final env = await BootstrapService.bootstrap();
+          customProvidersPath = ProotRunner.hostPath(
+            env,
+            '/root/.mark/custom_providers.json',
+          );
+          mcpConfigPath = ProotRunner.hostPath(
+            env,
+            '/root/.config/opencode/opencode.json',
+          );
+          agentsDir = ProotRunner.hostPath(
+            env,
+            '/root/.config/opencode/agents',
+          );
+          hooksFile = ProotRunner.hostPath(
+            env,
+            '/root/.config/opencode/hooks.json',
+          );
+          pluginsDir = ProotRunner.hostPath(
+            env,
+            '/root/.config/opencode/plugins',
+          );
+        } catch (_) {}
       final server = MarkEngineServer(
         config: config,
         sessionsFile: sessionsFile,
@@ -296,8 +330,13 @@ class EngineSupervisor extends ChangeNotifier {
           await SecretStore.instance.load();
           await SecretStore.instance.save(name, value);
         },
-        mcpProcessStarter: (command, environment) =>
-            _prootProcess(command, env: environment),
+        mcpProcessStarter: (command, environment) => _isDesktop
+            ? Process.start(
+                command.first,
+                command.skip(1).toList(),
+                environment: environment,
+              )
+            : _prootProcess(command, env: environment),
         mcpOpenBrowser: (url) async {
           await launchUrl(url, mode: LaunchMode.externalApplication);
         },
@@ -331,6 +370,30 @@ class EngineSupervisor extends ChangeNotifier {
           );
         },
         contextFactory: (guestDir) async {
+          if (_isDesktop) {
+            final hostDir = _desktopDir(guestDir);
+            await Directory(hostDir).create(recursive: true);
+            return ToolContext(
+              workspaceDir: hostDir,
+              runner: NativeCommandRunner(),
+              bridgeDir: '$_desktopHome/.mui/bridge',
+              isProviderConnected: (providerId) async {
+                await SecretStore.instance.load();
+                final key = SecretStore.instance.valueOf(
+                  '${providerId.toUpperCase()}_API_KEY',
+                );
+                return key != null && key.isNotEmpty;
+              },
+              saveSecret: (name, value) async {
+                await SecretStore.instance.load();
+                await SecretStore.instance.save(name, value);
+              },
+              getSecret: (name) async {
+                await SecretStore.instance.load();
+                return SecretStore.instance.valueOf(name);
+              },
+            );
+          }
           final env = await BootstrapService.bootstrap();
           final hostDir = ProotRunner.hostPath(env, guestDir);
           // Workspace pehle se bana do — warna list_files/read pehle hi
@@ -369,7 +432,9 @@ class EngineSupervisor extends ChangeNotifier {
       // Linux (proot + rootfs) pehle se warm kar lo, taake pehle prompt
       // par wait na karna pare — bootstrap single-flight hai, is liye
       // setup screen ya contextFactory se takraata nahi.
-      unawaited(BootstrapService.bootstrap().then((_) {}, onError: (_) {}));
+      if (!_isDesktop) {
+        unawaited(BootstrapService.bootstrap().then((_) {}, onError: (_) {}));
+      }
     } on SocketException catch (e) {
       // Port pehle se kisi ke paas hai (purana Mark Engine, OpenCode, ya
       // purani Mark app). Agar wo healthy Mark Engine hai to use apna lo,

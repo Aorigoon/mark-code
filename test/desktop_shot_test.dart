@@ -71,7 +71,7 @@ void main() {
     // Expand the first project so its nested task rows show.
     await tester.tap(find.text('mousify'));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('New task'), findsOneWidget);
+    expect(find.text('New task'), findsWidgets);
     expect(find.text('Projects'), findsOneWidget);
     expect(find.text('Fix stream frames on Linux'), findsOneWidget);
     expect(find.text('Files'), findsOneWidget);
