@@ -16,7 +16,7 @@ class MuiBackground extends StatelessWidget {
     final cloud = BackgroundTint.cloud(light);
     return DecoratedBox(
       decoration: BoxDecoration(
-        gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: c, stops: const [0, 0.55, 1]),
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: c, stops: const [0, 0.38, 0.72, 1]),
       ),
       child: Stack(fit: StackFit.expand, children: [
         Positioned.fill(
@@ -39,7 +39,10 @@ class MuiBackground extends StatelessWidget {
                 gradient: RadialGradient(
                   center: const Alignment(-0.8, 0.55),
                   radius: 1.0,
-                  colors: [cloud.withValues(alpha: cloud.a * 0.8), cloud.withValues(alpha: 0)],
+                  colors: [
+                    BackgroundTint.cloud2(light),
+                    BackgroundTint.cloud2(light).withValues(alpha: 0),
+                  ],
                 ),
               ),
             ),

@@ -62,12 +62,19 @@ Future<Map<String, Object?>> _fetchModels(
       if (item is! Map<String, Object?>) continue;
       final id = item['id'] as String?;
       if (id == null || id.isEmpty) continue;
+      // OpenRouter: sirf free models list hon, paid kabhi nahi.
+      if (baseUrl.contains('openrouter.ai') && !isFreeOpenRouterModel(id)) {
+        continue;
+      }
+      final top = item['top_provider'] as Map<String, Object?>?;
       out[id] = {
         'id': id,
         'name': (item['name'] as String?) ?? _prettyName(id),
         'limit': {
           'context': (item['context_length'] as num?)?.toInt() ?? 0,
-          'output': 0,
+          // Asal output limit — 0 rehne par engine chhota default leta tha
+          // aur reasoning model ka jawab beech me kat jata tha.
+          'output': (top?['max_completion_tokens'] as num?)?.toInt() ?? 0,
         },
       };
     }
@@ -93,6 +100,10 @@ String _prettyName(String id) {
   return name;
 }
 
+/// OpenRouter free model? (`:free` suffix ya free router).
+bool isFreeOpenRouterModel(String id) =>
+    id == 'openrouter/free' || id.endsWith(':free');
+
 Map<String, Object?> _modelEntry(String id) => {
   'id': id,
   'name': _prettyName(id),
@@ -109,12 +120,6 @@ Map<String, Object?> fallbackModels(String providerId) {
       // kiye hue slugs hain (gpt-oss-120b:free ab list me nahi hai).
       'google/gemma-4-26b-a4b-it:free',
       'cohere/north-mini-code:free',
-      'openai/gpt-4o',
-      'anthropic/claude-sonnet-4.5',
-      'google/gemini-2.5-pro',
-      'deepseek/deepseek-chat',
-      'meta-llama/llama-3.3-70b-instruct',
-      'qwen/qwen3-32b',
     ],
     'groq': [
       'openai/gpt-oss-120b',

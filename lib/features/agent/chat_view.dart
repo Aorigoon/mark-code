@@ -166,6 +166,10 @@ class ChatViewState extends State<ChatView> {
   final _composerFocus = FocusNode();
   final List<Attachment> _attachments = [];
   _PendingPrompt? _pending;
+
+  /// Beech me bheje gaye messages — pehla flush hote hi ye bhi jate hain,
+  /// ek doosre ko overwrite nahi karte.
+  final List<_PendingPrompt> _queue = [];
   bool _stickToBottom = true;
 
   String? get _sid => widget.sessionId;
@@ -366,7 +370,7 @@ class ChatViewState extends State<ChatView> {
       setState(() {
         _input.clear();
         _replyTo = null;
-        _pending = prompt;
+        if (_pending != null) { _queue.add(prompt); } else { _pending = prompt; }
         _sendFailed = false;
         _stickToBottom = true;
       });
@@ -418,7 +422,7 @@ class ChatViewState extends State<ChatView> {
       if (keepMode != null) _input.setToken(keepMode);
       _attachments.clear();
       _replyTo = null;
-      _pending = prompt;
+      if (_pending != null) { _queue.add(prompt); } else { _pending = prompt; }
       _sendFailed = false;
       _stickToBottom = true;
     });
@@ -538,6 +542,11 @@ class ChatViewState extends State<ChatView> {
     } finally {
       _flushing = false;
       if (mounted) setState(() {});
+      // Queue wala agla message bhi bhej do (parallel kaam ke beech wala).
+      if (_pending == null && _queue.isNotEmpty) {
+        _pending = _queue.removeAt(0);
+        unawaited(_flush());
+      }
     }
   }
 

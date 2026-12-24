@@ -48,7 +48,8 @@ class MarkdownText extends StatelessWidget {
     );
   }
 
-  Widget _md(BuildContext context, String data) {
+  Widget _md(BuildContext context, String raw) {
+    final data = repairMarkdown(raw);
     final theme = Theme.of(context);
     final body = MarkdownBody(
       data: data,
@@ -77,6 +78,21 @@ class MarkdownText extends StatelessWidget {
     );
     return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: body);
   }
+}
+
+/// Streaming me aadha aaya markdown theek karo: band na hua `**bold`,
+/// `` `code `` ya ``` fence aakhir me band kar do, warna nishaan text me
+/// dikhte hain aur baaqi jawab bhi bold/code ban jata hai.
+String repairMarkdown(String text) {
+  var out = text;
+  final fences = RegExp(r'^```', multiLine: true).allMatches(out).length;
+  if (fences.isOdd) return '$out\n```';
+  // Code spans ke andar ke ** ginna nahi.
+  final plain = out.replaceAll(RegExp(r'`[^`]*`'), '');
+  if ('**'.allMatches(plain).length.isOdd) out = '$out**';
+  if ('__'.allMatches(plain).length.isOdd) out = '$out' '__';
+  if ('`'.allMatches(out).length.isOdd) out = '$out`';
+  return out;
 }
 
 /// How code blocks look in chat messages. The project file viewer uses the

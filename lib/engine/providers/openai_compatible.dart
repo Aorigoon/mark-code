@@ -139,26 +139,42 @@ class OpenAICompatibleProvider implements ChatProvider {
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .timeout(stallTimeout);
+      var sawDone = false;
       await for (final line in lines) {
+        if (line.trim() == 'data: [DONE]') {
+          sawDone = true;
+          continue;
+        }
         final chunk = parseSseDataLine(line);
         if (chunk == null) continue;
+        // Mid-stream error chunk (OpenRouter free pool): pehle ye chup-chaap
+        // nigal liya jata tha, jawab aadha kat kar 'done' ho jata tha.
+        // Ab throw — loop ki transient recovery continue karwati hai.
+        final err = chunk['error'];
+        if (err != null) {
+          final msg = err is Map ? '${err['message'] ?? err}' : '$err';
+          final code = err is Map ? (err['code'] as num?)?.toInt() : null;
+          throw ProviderException('$label stream error: $msg', code ?? 503);
+        }
         final choices = chunk['choices'] as List?;
         if (choices == null || choices.isEmpty) continue;
         final choice = choices.first as Map<String, Object?>;
+        final fr =
+            choice['finish_reason'] as String? ??
+            choice['native_finish_reason'] as String?;
+        if (fr != null) finishReason = fr;
         final delta = choice['delta'] as Map<String, Object?>?;
         if (delta == null) continue;
-        final fr = choice['finish_reason'] as String?;
-        if (fr != null) finishReason = fr;
-        final text = delta['content'] as String?;
-        if (text != null && text.isNotEmpty) {
+        final text = _deltaText(delta['content']);
+        if (text.isNotEmpty) {
           yield ChatDelta(text: text);
         }
         // Reasoning models ki soch — chhupani nahi, UI me thinking block
         // banti hai (aur watchdog ki quiet timer bhi reset hoti hai).
-        final reasoning =
-            delta['reasoning_content'] as String? ??
-            delta['reasoning'] as String?;
-        if (reasoning != null && reasoning.isNotEmpty) {
+        final reasoning = _deltaText(
+          delta['reasoning_content'] ?? delta['reasoning'],
+        );
+        if (reasoning.isNotEmpty) {
           yield ChatDelta(reasoning: reasoning);
         }
         final toolCalls = delta['tool_calls'] as List?;
@@ -191,9 +207,15 @@ class OpenAICompatibleProvider implements ChatProvider {
           );
         }
       }
-      if (finishReason != null) {
-        yield ChatDelta(finishReason: finishReason);
+      // Stream baghair finish/[DONE] band ho gaya = jawab kata hua hai,
+      // 'done' nahi. Throw par loop continue karwata hai (recovery cap hai).
+      if (finishReason == null && !sawDone && pendingCalls.isEmpty) {
+        throw ProviderException(
+          '$label stream beech me band ho gaya (finish nahi aaya).',
+          503,
+        );
       }
+      yield ChatDelta(finishReason: finishReason ?? 'stop');
     } finally {
       _activeClients.remove(client);
       client.close(force: true);
@@ -240,6 +262,18 @@ class OpenAICompatibleProvider implements ChatProvider {
     } catch (_) {}
     return body.length > 300 ? '${body.substring(0, 300)}…' : body;
   }
+}
+
+/// Delta text: string, ya parts ki list (`[{type:text,text:...}]`) —
+/// kuch router models list bhejte hain, `as String?` cast wahan phat-ta tha.
+String _deltaText(Object? v) {
+  if (v is String) return v;
+  if (v is List) {
+    return v
+        .map((p) => p is Map ? '${p['text'] ?? p['content'] ?? ''}' : '$p')
+        .join();
+  }
+  return '';
 }
 
 class _PartialCall {

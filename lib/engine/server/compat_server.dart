@@ -750,6 +750,11 @@ class MarkEngineServer {
       }
     }
     if (merged.isEmpty) return fallbackModels(info.id);
+    // OpenRouter par sirf free models — paid list me aayein hi nahi.
+    if (info.id == 'openrouter') {
+      merged.removeWhere((id, _) => !isFreeOpenRouterModel(id));
+      if (merged.isEmpty) return fallbackModels(info.id);
+    }
     return merged;
   }
 
@@ -1036,7 +1041,7 @@ class MarkEngineServer {
           final pid = j['providerID'] as String?;
           final mid = j['modelID'] as String?;
           if (pid != null && pid.isNotEmpty && mid != null && mid.isNotEmpty) {
-            return (providerId: pid, modelId: mid);
+            return _freeGuard(pid, mid);
           }
         }
       }
@@ -1046,18 +1051,25 @@ class MarkEngineServer {
       final pid = raw['providerID'] as String?;
       final mid = raw['modelID'] as String?;
       if (pid != null && pid.isNotEmpty && mid != null && mid.isNotEmpty) {
-        return (providerId: pid, modelId: mid);
+        return _freeGuard(pid, mid);
       }
     } else if (raw is String && raw.contains('/')) {
       final i = raw.indexOf('/');
       final pid = raw.substring(0, i);
       final mid = raw.substring(i + 1);
       if (pid.isNotEmpty && mid.isNotEmpty) {
-        return (providerId: pid, modelId: mid);
+        return _freeGuard(pid, mid);
       }
     }
-    return (providerId: config.providerId, modelId: config.model);
+    return _freeGuard(config.providerId, config.model);
   }
+
+  /// OpenRouter paid model kabhi na chale — purani selection paid ho to
+  /// free router par gira do.
+  ({String providerId, String modelId}) _freeGuard(String pid, String mid) =>
+      (pid == 'openrouter' && !isFreeOpenRouterModel(mid))
+      ? (providerId: pid, modelId: 'openrouter/free')
+      : (providerId: pid, modelId: mid);
 
   /// Background run — har raasta `session.idle` par khatam hota hai
   /// (finally), warna UI ka spinner hamesha ke liye atak jata hai. Koi bhi
@@ -1482,7 +1494,10 @@ class MarkEngineServer {
               max(2000, (limits.context * 0.85).toInt()),
             )
           : config.contextBudgetTokens;
-      final maxOutput = limits.output > 0 ? limits.output : 4096;
+      // Catalog na mile (router/custom model) to 4096 bohat kam tha:
+      // reasoning tokens hi kha jate the, jawab '**...' beech me kat jata
+      // tha. 16384 do — fitMaxTokens window ke hisab se khud cap karta hai.
+      final maxOutput = limits.output > 0 ? limits.output : 16384;
 
       // Project ki apni hidayat (AGENTS.md) — model in par amal kare.
       final instructions = await readProjectInstructions(ctx.workspaceDir);

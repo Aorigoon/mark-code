@@ -141,7 +141,7 @@ class AgentLoop {
   static const maxStallRecoveries = 5;
 
   /// Output limit par kati reply ko kitni baar continue karwa sakte hain.
-  static const maxLengthContinuations = 2;
+  static const maxLengthContinuations = 4;
 
   /// Context overflow par kitni baar compact + retry kar sakte hain.
   static const maxOverflowCompactions = 2;

@@ -364,7 +364,7 @@ class SmokedSheetFrame extends StatelessWidget {
   /// pure white cards on it (see [SheetLook]).
   static Color surface(double opacity) => AppColors.light
       ? SheetLook.lightSurface.withValues(alpha: (opacity + 0.08).clamp(0.0, 1.0))
-      : const Color(0xFF0D0D0F).withValues(alpha: opacity);
+      : const Color(0xFF26262C).withValues(alpha: opacity);
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -401,7 +401,7 @@ class SmokedSheetFrame extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: r,
               // A faint base under the tint keeps text readable on any page.
-              color: light ? SheetLook.lightSurface.withValues(alpha: 0.62) : const Color(0xFF15151A).withValues(alpha: 0.38),
+              color: light ? SheetLook.lightSurface.withValues(alpha: 0.62) : const Color(0xFF2A2A31).withValues(alpha: 0.55),
             ),
             child: DecoratedBox(
               decoration: BoxDecoration(
@@ -429,11 +429,24 @@ class SmokedSheetFrame extends StatelessWidget {
     final light = AppColors.light;
     final body = _withBar(_body());
     Widget panel = DecoratedBox(
-      // Light: a white hairline catches the top edge, like glass in daylight.
+      // Muse jaisi grey sheet: upar halki grey, neeche gehri grey,
+      // kinare par bareek hairline — kaala dabba nahi.
       decoration: BoxDecoration(
-        color: surface(opacity),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: light
+              ? [const Color(0xFFF6F6F9), SheetLook.lightSurface]
+              : [
+                  const Color(0xFF2E2E35).withValues(alpha: opacity),
+                  const Color(0xFF212127).withValues(alpha: opacity),
+                ],
+        ),
         borderRadius: r,
-        border: light ? Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1) : null,
+        border: Border.all(
+          color: light ? Colors.white.withValues(alpha: 0.9) : Colors.white.withValues(alpha: 0.10),
+          width: 0.8,
+        ),
       ),
       child: Stack(children: [
         Material(type: MaterialType.transparency, child: body),

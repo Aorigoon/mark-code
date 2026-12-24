@@ -201,6 +201,8 @@ class SessionStore extends ChangeNotifier {
         _status[asString(p['sessionID'])] = OcSessionStatus.idle;
       case 'session.error':
         final sid = asString(p['sessionID']);
+        // Error ke baad Working atka na rahe (idle event kho bhi jaye to).
+        if (sid.isNotEmpty) _status[sid] = OcSessionStatus.idle;
         final err = asJson(p['error']);
         if (sid.isNotEmpty) {
           _errors[sid] = asString(asJson(err['data'])['message'], asString(err['name'], 'Unknown error'));

@@ -17,6 +17,9 @@ class _SendButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Kaam ke beech bhi message ja sakta hai (parallel run): text ho to
+    // send, khaali ho to stop — Muse jaisa.
+    final showStop = busy && !enabled;
     final active = busy || enabled;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 160),
@@ -29,12 +32,12 @@ class _SendButton extends StatelessWidget {
         shape: const CircleBorder(),
         child: InkWell(
           customBorder: const CircleBorder(),
-          onTap: busy ? onStop : (enabled ? onSend : null),
+          onTap: showStop ? onStop : (enabled ? onSend : null),
           child: SizedBox(
             width: 40,
             height: 40,
             child: Icon(
-              busy ? Icons.stop_rounded : Icons.arrow_upward_rounded,
+              showStop ? Icons.stop_rounded : Icons.arrow_upward_rounded,
               size: 22,
               color: active ? AppColors.onAccent : AppColors.textTertiary,
             ),

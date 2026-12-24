@@ -318,8 +318,48 @@ class _ProviderConnectScreenState extends State<ProviderConnectScreen> {
                   : 'Paste your ${p.name} API key to use its models in Mark.',
               style: TextStyle(fontSize: 14.5, height: 1.4, color: AppColors.textSecondary),
             ),
-            const SizedBox(height: 22),
-            TextField(
+            const SizedBox(height: 12),
+            // Connector-card status: connected hai ya nahi, saaf pill me.
+            Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppColors.ink.withValues(alpha: 0.07),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: SheetLook.hairline(), width: 0.7),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: widget.connected ? AppColors.success : AppColors.textTertiary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    widget.connected ? 'Connected' : 'Not connected',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                  ),
+                  if (p.id == 'openrouter') ...[
+                    const SizedBox(width: 8),
+                    Text('Free models only',
+                        style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                  ],
+                ]),
+              ),
+            ),
+            const SizedBox(height: 18),
+            SheetPanel(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text('${p.name} API key',
+                      style: TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textSecondary)),
+                  const SizedBox(height: 8),
+                  TextField(
               controller: _key,
               obscureText: _hidden,
               autofocus: !widget.connected,
@@ -340,6 +380,17 @@ class _ProviderConnectScreenState extends State<ProviderConnectScreen> {
                   label: const Text('Get API key'),
                 ),
               ),
+                ]),
+              ),
+            ),
+            if (p.id == 'openrouter') ...[
+              const SizedBox(height: 10),
+              Text(
+                'Sirf free models select honge — paid models list me nahi aate.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: AppColors.textTertiary),
+              ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: const TextStyle(color: AppColors.danger)),
