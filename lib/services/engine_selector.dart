@@ -80,9 +80,13 @@ Future<Process> _prootProcess(
 }) async {
   final linuxEnv = await BootstrapService.bootstrap();
   final quoted = command.map(_shQuote).join(' ');
-  final full = (cwd == null || cwd.isEmpty)
+  // Desktop par guest cwd ('/root/...') asal HOME path me badlo.
+  final realCwd = (cwd == null || cwd.isEmpty)
+      ? cwd
+      : ProotRunner.hostPath(linuxEnv, cwd);
+  final full = (realCwd == null || realCwd.isEmpty)
       ? 'exec $quoted'
-      : 'cd ${_shQuote(cwd)} && exec $quoted';
+      : 'cd ${_shQuote(realCwd)} && exec $quoted';
   return ProotRunner.start(linuxEnv, full, extraEnv: env);
 }
 
@@ -144,7 +148,8 @@ class EngineSupervisor extends ChangeNotifier {
 
   String get _markStatusLabel => switch (_markStatus) {
     ServerStatus.stopped => 'Mark Engine stopped',
-    ServerStatus.preparing => 'Preparing Linux…',
+    ServerStatus.preparing =>
+        BootstrapService.isDesktopPlatform ? 'Starting Mark Engine…' : 'Preparing Linux…',
     ServerStatus.downloading => 'Starting Mark Engine…',
     ServerStatus.installing => 'Starting Mark Engine…',
     ServerStatus.starting => 'Starting Mark Engine…',
@@ -403,7 +408,7 @@ class EngineSupervisor extends ChangeNotifier {
           return ToolContext(
             workspaceDir: hostDir,
             guestWorkspaceDir: guestDir,
-            runner: ProotCommandRunner(),
+            runner: env.isDesktop ? NativeCommandRunner() : ProotCommandRunner(),
             bridgeDir: ProotRunner.hostPath(env, '/root/.mui/bridge'),
             isProviderConnected: (providerId) async {
               await SecretStore.instance.load();
@@ -429,12 +434,10 @@ class EngineSupervisor extends ChangeNotifier {
       await server.start(host: host, port: port);
       _markServer = server;
       _setMark(ServerStatus.running);
-      // Linux (proot + rootfs) pehle se warm kar lo, taake pehle prompt
-      // par wait na karna pare — bootstrap single-flight hai, is liye
-      // setup screen ya contextFactory se takraata nahi.
-      if (!_isDesktop) {
-        unawaited(BootstrapService.bootstrap().then((_) {}, onError: (_) {}));
-      }
+      // Android par Linux (proot + rootfs) pehle se warm kar lo, taake
+      // pehle prompt par wait na karna pare. Desktop par bootstrap
+      // sirf ~/projects banata hai — koi environment nahi banta.
+      unawaited(BootstrapService.bootstrap().then((_) {}, onError: (_) {}));
     } on SocketException catch (e) {
       // Port pehle se kisi ke paas hai (purana Mark Engine, OpenCode, ya
       // purani Mark app). Agar wo healthy Mark Engine hai to use apna lo,

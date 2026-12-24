@@ -18,6 +18,14 @@ class ProotCommandRunner implements CommandRunner {
     Map<String, String>? env,
   }) async {
     final linuxEnv = await BootstrapService.bootstrap();
+    if (linuxEnv.isDesktop) {
+      return NativeCommandRunner().run(
+        command,
+        cwd: cwd,
+        timeout: timeout,
+        env: env,
+      );
+    }
     var full = command;
     if (cwd != null && cwd.isNotEmpty) {
       final guestCwd = _guestPath(linuxEnv, cwd);

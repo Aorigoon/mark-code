@@ -484,7 +484,7 @@ class RunCommandTool extends Tool {
   ToolDefinition get definition => ToolDefinition(
     name: 'run_command',
     description:
-        'Run a shell command inside the proot Ubuntu environment (no terminal, no TTY). Prefer the dedicated tools over shell commands: read/write/edit files with the file tools, find files with glob, search with search_text — do not use cat/sed/awk/echo to edit files. Never run interactive commands (vim, nano, ssh, anything that asks for input). Always use non-interactive flags (apt-get -y, npm --yes). Do NOT chain commands with echo "====" separators, and do NOT poll for completion — run the command and wait for its result. Before using a tool (python3, node, git, curl) check with `which`; if missing, install with apt-get update && apt-get install -y <package>. Destructive commands (rm -rf, format) are blocked.',
+        'Run a shell command in the workspace environment — desktop par asal shell, phone par proot Ubuntu (no terminal, no TTY). Prefer the dedicated tools over shell commands: read/write/edit files with the file tools, find files with glob, search with search_text — do not use cat/sed/awk/echo to edit files. Never run interactive commands (vim, nano, ssh, anything that asks for input). Always use non-interactive flags (apt-get -y, npm --yes). Do NOT chain commands with echo "====" separators, and do NOT poll for completion — run the command and wait for its result. Before using a tool (python3, node, git, curl) check with `which`; if missing, install with apt-get update && apt-get install -y <package>. Destructive commands (rm -rf, format) are blocked.',
     parameters: {
       'type': 'object',
       'properties': {

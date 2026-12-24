@@ -121,6 +121,16 @@ install(CODE "
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
 
+# Desktop bundle me phone wala Ubuntu environment nahi jata: proot,
+# rootfs aur Android loaders hata do (Flutter assets platform-wise
+# alag nahi hote; code gate inhe desktop par load bhi nahi karta).
+install(CODE "
+  foreach(phone_asset proot ubuntu-rootfs.tar.bin libtalloc.so.2
+      libandroid-shmem.so loader loader32)
+    file(REMOVE \"\${CMAKE_INSTALL_PREFIX}/data/flutter_assets/assets/\${phone_asset}\")
+  endforeach()
+  " COMPONENT Runtime)
+
 # Install the AOT library on non-Debug builds only.
 if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
   install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"

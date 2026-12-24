@@ -404,8 +404,11 @@ class RunWatchdog extends ChangeNotifier {
       b.writeln('```');
     }
     b.writeln(
-      'You run in proot Ubuntu on an Android phone with no terminal behind your commands '
-      '(see "Where you are running" in your rules).',
+      Platform.isAndroid
+          ? 'You run in proot Ubuntu on an Android phone with no terminal behind your commands '
+                '(see "Where you are running" in your rules).'
+          : 'You run on a desktop computer with the real shell and real tools, '
+                'but no terminal behind your commands.',
     );
     b.writeln(
       'Now: 1) work out the most likely cause (waiting for a password or a prompt, network, slow phone '

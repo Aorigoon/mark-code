@@ -83,6 +83,17 @@ ${coreRules.map((r) => '- $r').join('\n')}
     final now = DateTime.now();
     final date =
         '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    if (desktop) {
+      return '''
+[ENVIRONMENT — tum kahan chal rahe ho]
+- Aaj ki tareekh: $date.
+- Platform: desktop computer — asal OS, asal directory, asal tools. Koi proot, rootfs ya phone wala environment NAHI hai.
+- Terminal/TTY NAHI hai — koi command kabhi input nahi maang sakti. Interactive cheezein (vim, nano, ssh, prompt maangne wala koi bhi command) kabhi mat chalao.
+- Workspace: $workspaceDir. File tools me relative path (jaise lib/main.dart) ya asal absolute path — dono chalte hain. run_command asal shell me isi workspace se chalta hai.
+- Tools jo system par installed hain wahi istemal karo; pehle `which <tool>` se check karo. Package install user ki machine par hai — sudo kabhi khud mat chalao, zaroorat ho to user se poochho.
+- File tools aur run_command ek hi workspace dekhte hain — write_file se likhi file run_command se nazar aati hai, aur run_command se bani file read_file se parhi ja sakti hai.
+''';
+    }
     return '''
 [ENVIRONMENT — tum kahan chal rahe ho]
 - Aaj ki tareekh: $date.

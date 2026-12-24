@@ -17,13 +17,20 @@ class PtyLauncher {
     LinuxEnvironment env, {
     required void Function() onModifierConsumed,
   }) {
-    _prepareShell(env);
-    final pty = Pty.start(
-      env.prootPath,
-      arguments: [...ProotRunner.baseArgs(env), '/bin/bash', '--rcfile', '/etc/mark.bashrc', '-i'],
-      environment: ProotRunner.environment(env),
-      workingDirectory: env.rootfsPath,
-    );
+    if (!env.isDesktop) _prepareShell(env);
+    final pty = env.isDesktop
+        ? Pty.start(
+            Platform.isWindows ? 'cmd.exe' : '/bin/bash',
+            arguments: Platform.isWindows ? const [] : const ['-i'],
+            environment: ProotRunner.environment(env),
+            workingDirectory: env.homePath,
+          )
+        : Pty.start(
+            env.prootPath,
+            arguments: [...ProotRunner.baseArgs(env), '/bin/bash', '--rcfile', '/etc/mark.bashrc', '-i'],
+            environment: ProotRunner.environment(env),
+            workingDirectory: env.rootfsPath,
+          );
     session.pty = pty;
 
     pty.output

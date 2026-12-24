@@ -22,6 +22,9 @@ class ProotRunner {
       r'export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/bin:/usr/local/bin:$PATH"; ';
 
   static Map<String, String> environment(LinuxEnvironment env, {String term = 'xterm-256color'}) {
+    if (env.isDesktop) {
+      return {...Platform.environment, 'TERM': term, 'HOME': env.homePath};
+    }
     final binDir = env.binDir;
     return {
       'TERM': term,
@@ -49,6 +52,15 @@ class ProotRunner {
 
   /// Starts `bash -lc <command>` inside the rootfs as a plain (non-PTY) process.
   static Future<Process> start(LinuxEnvironment env, String command, {Map<String, String>? extraEnv}) {
+    if (env.isDesktop) {
+      // Desktop: asal shell, asal tools, asal HOME.
+      return Process.start(
+        Platform.isWindows ? 'cmd.exe' : '/bin/bash',
+        Platform.isWindows ? ['/c', command] : ['-lc', '$userPath$command'],
+        environment: {...environment(env, term: 'dumb'), ...?extraEnv},
+        workingDirectory: env.homePath,
+      );
+    }
     return Process.start(
       env.prootPath,
       [...baseArgs(env, killOnExit: true), '/bin/bash', '-lc', '$userPath$command'],
@@ -85,6 +97,20 @@ class ProotRunner {
 
   /// Maps a path inside the rootfs (e.g. `/root/app.apk`) to the host path.
   static String hostPath(LinuxEnvironment env, String guestPath) {
+    if (env.isDesktop) {
+      // Guest '/root/...' asal HOME me map hota hai; baaqi absolute
+      // path asal hi rehta hai.
+      if (guestPath == '/root') return env.homePath;
+      if (guestPath.startsWith('/root/')) {
+        return '${env.homePath}${guestPath.substring(5)}';
+      }
+      if (guestPath.startsWith('~/')) {
+        return '${env.homePath}/${guestPath.substring(2)}';
+      }
+      return guestPath.startsWith('/')
+          ? guestPath
+          : '${env.homePath}/$guestPath';
+    }
     if (guestPath.startsWith('/root/storage/')) {
       return guestPath.replaceFirst('/root/storage', '/storage/emulated/0');
     }

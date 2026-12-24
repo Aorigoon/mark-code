@@ -35,10 +35,12 @@ class _StallBannerState extends State<StallBanner> {
   Widget _line(StallInfo info) {
     final stopped = info.level == StallLevel.stuck;
     final quiet = formatDuration(info.quiet);
-    final what = info.isCommand ? 'No output' : 'No reply';
+    final what = info.isCommand
+        ? 'Command se output nahi aaya'
+        : 'Model se jawab nahi aaya';
     final text = stopped
-        ? 'Stopped after $quiet with no output'
-        : '$what for $quiet · stops in ${formatDuration(info.stopsIn)}';
+        ? '$quiet khamoshi ke baad roka gaya — wajah poochhi ja rahi hai'
+        : '$what ($quiet) · ${formatDuration(info.stopsIn)} me rok dunga';
     final color = stopped ? AppColors.danger : AppColors.textTertiary;
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 2),

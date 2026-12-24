@@ -106,7 +106,14 @@ class OpenAICompatibleProvider implements ChatProvider {
       if (maxTokens != null) body['max_tokens'] = maxTokens;
       req.add(utf8.encode(jsonEncode(body)));
 
-      final resp = await req.close().timeout(firstByteTimeout);
+      final resp = await req.close().timeout(
+        firstByteTimeout,
+        onTimeout: () => throw ProviderException(
+          '$label se ${firstByteTimeout.inSeconds} second me jawab '
+          'nahi aaya (model: $model). Model slow/mara hua ho sakta hai.',
+          503,
+        ),
+      );
       if (resp.statusCode == 401 || resp.statusCode == 403) {
         final text = await resp.transform(utf8.decoder).join();
         throw ProviderAuthException(
@@ -138,7 +145,16 @@ class OpenAICompatibleProvider implements ChatProvider {
       final lines = resp
           .transform(utf8.decoder)
           .transform(const LineSplitter())
-          .timeout(stallTimeout);
+          .timeout(
+            stallTimeout,
+            onTimeout: (sink) => sink.addError(
+              ProviderException(
+                '$label stream ${stallTimeout.inSeconds} second chup '
+                'raha — jawab nahi aaya (model: $model).',
+                503,
+              ),
+            ),
+          );
       var sawDone = false;
       await for (final line in lines) {
         if (line.trim() == 'data: [DONE]') {

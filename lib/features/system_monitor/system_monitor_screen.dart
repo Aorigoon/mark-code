@@ -522,7 +522,7 @@ class _SystemMonitorScreenState extends State<SystemMonitorScreen> {
             ),
           InfoRow('Free space', formatBytes(dataFree)),
           InfoRow('Mark app data', _appDataBytes == null ? (_sizing ? 'Measuring…' : '—') : formatBytes(_appDataBytes)),
-          InfoRow('Linux (rootfs)', _rootfsBytes == null ? (_sizing ? 'Measuring…' : '—') : formatBytes(_rootfsBytes)),
+          InfoRow(BootstrapService.isDesktopPlatform ? 'Home workspace' : 'Linux (rootfs)', _rootfsBytes == null ? (_sizing ? 'Measuring…' : '—') : formatBytes(_rootfsBytes)),
         ],
       ),
     );
@@ -683,7 +683,7 @@ class _SystemMonitorScreenState extends State<SystemMonitorScreen> {
           InfoRow('Architecture', s('abis') ?? '—'),
           InfoRow('Board', s('board') ?? '—'),
           InfoRow('Uptime', formatDuration(_uptime)),
-          InfoRow('Linux', BootstrapService.current == null ? 'Not started' : 'Ubuntu (proot)'),
+          InfoRow('Environment', BootstrapService.isDesktopPlatform ? 'Desktop (native, no proot)' : (BootstrapService.current == null ? 'Not started' : 'Ubuntu (proot)')),
         ],
       ),
     );

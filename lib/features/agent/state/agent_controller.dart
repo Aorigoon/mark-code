@@ -321,6 +321,7 @@ class AgentController extends ChangeNotifier {
       selectedModelRef = 'openrouter/openrouter/free';
     }
     if (selectedModel == null) {
+      // Default OpenRouter Free Router hai; na ho to server default.
       final free = providers.findRef('openrouter/openrouter/free');
       if (free != null) {
         selectedModelRef = free.ref;

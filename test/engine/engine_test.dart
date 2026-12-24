@@ -1168,7 +1168,7 @@ void main() {
       return server;
     }
 
-    test('stall hone par TimeoutException aata hai', () async {
+    test('stall hone par wajah wala ProviderException aata hai', () async {
       final llm = await startStallingServer();
       try {
         final provider = OpenAICompatibleProvider(
@@ -1181,7 +1181,13 @@ void main() {
         );
         await expectLater(
           provider.chatStream(model: 'm', messages: const []).toList(),
-          throwsA(isA<TimeoutException>()),
+          throwsA(
+            isA<ProviderException>().having(
+              (e) => e.message,
+              'message',
+              contains('jawab nahi aaya'),
+            ),
+          ),
         );
       } finally {
         await llm.close(force: true);

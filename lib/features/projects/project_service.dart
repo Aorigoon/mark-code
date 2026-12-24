@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/opencode/models/models.dart';
 
 import '../../services/bootstrap_service.dart';
+import '../../services/proot_runner.dart';
 import '../../services/workspace_service.dart';
 
 class Project {
@@ -48,7 +49,7 @@ class ProjectService {
 
   static Future<Directory> _root() async {
     final env = await BootstrapService.bootstrap();
-    final d = Directory('${env.rootfsPath}${WorkspaceService.projectsRoot}');
+    final d = Directory(ProotRunner.hostPath(env, WorkspaceService.projectsRoot));
     await d.create(recursive: true);
     return d;
   }

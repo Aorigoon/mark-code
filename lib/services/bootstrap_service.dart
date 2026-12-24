@@ -10,14 +10,19 @@ class LinuxEnvironment {
   final String rootfsPath;
   final String binDir;
 
+  /// Desktop (Linux/Windows/macOS): koi proot/rootfs nahi — [rootfsPath]
+  /// asal HOME hai, commands seedha OS par chalte hain.
+  final bool isDesktop;
+
   const LinuxEnvironment({
     required this.prootPath,
     required this.rootfsPath,
     required this.binDir,
+    this.isDesktop = false,
   });
 
-  /// Host path of `/root` inside the rootfs.
-  String get homePath => '$rootfsPath/root';
+  /// Host path of `/root` inside the rootfs (desktop par asal HOME).
+  String get homePath => isDesktop ? rootfsPath : '$rootfsPath/root';
 }
 
 /// Copies proot + loaders out of the APK and extracts the Ubuntu rootfs once.
@@ -44,7 +49,27 @@ class BootstrapService {
     return future.whenComplete(() => status.removeListener(listener));
   }
 
+  /// Desktop par Ubuntu environment bilkul nahi banta — sirf Android par.
+  static bool get isDesktopPlatform => !kIsWeb && !Platform.isAndroid;
+
   static Future<LinuxEnvironment> _run() async {
+    if (isDesktopPlatform) {
+      // Asal HOME hi workspace hai: ~/projects, ~/workspace. Koi asset
+      // copy nahi, koi rootfs extract nahi, koi proot nahi.
+      final home =
+          Platform.environment['HOME'] ??
+          Platform.environment['USERPROFILE'] ??
+          (await getApplicationDocumentsDirectory()).path;
+      await Directory('$home/projects').create(recursive: true);
+      await Directory('$home/workspace').create(recursive: true);
+      status.value = 'Ready';
+      return LinuxEnvironment(
+        prootPath: '',
+        rootfsPath: home,
+        binDir: '',
+        isDesktop: true,
+      );
+    }
     final docDir = await getApplicationDocumentsDirectory();
     final base = docDir.path;
     final rootfsDir = Directory('$base/ubuntu');

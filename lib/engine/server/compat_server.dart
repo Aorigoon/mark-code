@@ -760,15 +760,23 @@ class MarkEngineServer {
     // nahi bhi aata), taake default hamesha chun sakay.
     if (info.id == 'openrouter') {
       merged.removeWhere((id, _) => !isFreeOpenRouterModel(id));
-      final withRouter = <String, Object?>{
+      if (merged.isEmpty) return fallbackModels(info.id);
+      // Free Router hamesha pehle (default hai) + saaf naam; catalog
+      // me na ho to khud entry banao taake default hamesha mile.
+      final free = merged.remove('openrouter/free');
+      if (free != null) {
+        final entry = Map<String, Object?>.of(free as Map<String, Object?>);
+        entry['name'] = 'OpenRouter Free Router';
+        return {'openrouter/free': entry, ...merged};
+      }
+      return <String, Object?>{
         'openrouter/free': {
           'id': 'openrouter/free',
-          'name': 'OpenRouter Free (auto)',
+          'name': 'OpenRouter Free Router',
           'limit': {'context': 0, 'output': 0},
         },
         ...merged,
       };
-      return withRouter;
     }
     return merged;
   }
@@ -1588,9 +1596,11 @@ class MarkEngineServer {
                 '${session.directory}.\n\nMode: ${mode.prompt}'
                 '${skillsSection.isEmpty ? '' : '\n\n$skillsSection'}',
             environment: Constitution.environmentBlock(
-              workspaceDir: ctx.guestWorkspaceDir ?? ctx.workspaceDir,
+              workspaceDir: Platform.isAndroid
+                  ? (ctx.guestWorkspaceDir ?? session.directory)
+                  : ctx.workspaceDir,
               listing: workspaceListing(ctx),
-              desktop: ctx.guestWorkspaceDir == null,
+              desktop: !Platform.isAndroid,
             ),
             projectMemory: memory?.buildBlock(),
             projectInstructions: instructions,

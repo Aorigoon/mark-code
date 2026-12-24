@@ -69,7 +69,10 @@ Future<Map<String, Object?>> _fetchModels(
       final top = item['top_provider'] as Map<String, Object?>?;
       out[id] = {
         'id': id,
-        'name': (item['name'] as String?) ?? _prettyName(id),
+        // Live naam 'Free Models Router' hai — picker me saaf naam do.
+        'name': id == 'openrouter/free'
+            ? 'OpenRouter Free Router'
+            : (item['name'] as String?) ?? _prettyName(id),
         'limit': {
           'context': (item['context_length'] as num?)?.toInt() ?? 0,
           // Asal output limit — 0 rehne par engine chhota default leta tha
@@ -86,7 +89,7 @@ Future<Map<String, Object?>> _fetchModels(
 
 /// `meta-llama/llama-3.3-70b-instruct` → `Meta-llama Llama 3.3 70b Instruct`.
 String _prettyName(String id) {
-  if (id == 'openrouter/free') return 'OpenRouter Free (auto)';
+  if (id == 'openrouter/free') return 'OpenRouter Free Router';
   final parts = id.split('/');
   final words = parts.last
       .split(RegExp(r'[-_]'))

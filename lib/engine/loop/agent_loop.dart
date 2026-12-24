@@ -411,11 +411,19 @@ class AgentLoop {
     Future<bool> recoverFromStall(
       String partialText,
       String partialReasoning,
-      Duration? wait,
-    ) async {
+      Duration? wait, {
+      String reason = 'provider se jawab ruk gaya',
+    }) async {
       if (stallRecoveries >= maxStallRecoveries) return false;
       final attempt = stallRecoveries;
       stallRecoveries++;
+      // Khamosh retry nahi — user ko wajah + koshish number dikhe.
+      emit(
+        AgentReasoningEvent(
+          '\n[Retry ${attempt + 1}/$maxStallRecoveries: $reason — '
+          'dobara koshish kar raha hun.]\n',
+        ),
+      );
       emit(AgentTextRollbackEvent(partialText.length, partialReasoning.length));
       final delay = retryDelayFor != null
           ? retryDelayFor!(attempt, wait)
@@ -613,9 +621,10 @@ class AgentLoop {
             text,
             reasoningText,
             Duration.zero,
+            reason: 'rate limit (${e.message})',
           );
         } else {
-          recovered = await recoverFromStall(text, reasoningText, e.retryAfter);
+          recovered = await recoverFromStall(text, reasoningText, e.retryAfter, reason: 'rate limit (${e.message})');
         }
         if (!recovered) {
           emit(AgentErrorEvent('Rate limit: ${e.message}'));
@@ -633,11 +642,11 @@ class AgentLoop {
           // Complete tool calls aa chuki hain — unhe execute karo,
           // stall nazar-andaaz.
         } else {
-          recovered = await recoverFromStall(text, reasoningText, null);
+          recovered = await recoverFromStall(text, reasoningText, null, reason: 'model se waqt par jawab nahi aaya (timeout/stall)');
           if (!recovered) {
             emit(
               AgentErrorEvent(
-                'Stream stall — $maxStallRecoveries dobara koshish ke baad bhi jawab nahi aaya.',
+                'Model se jawab nahi aaya — $maxStallRecoveries dobara koshish ke baad bhi stream stall raha. Doosra model chuno ya thodi dair baad phir bhejo.',
               ),
             );
             return AgentResult(
@@ -670,7 +679,7 @@ class AgentLoop {
             );
           }
         } else if (isTransientProviderError(e)) {
-          recovered = await recoverFromStall(text, reasoningText, null);
+          recovered = await recoverFromStall(text, reasoningText, null, reason: 'provider error: $e');
         }
         if (!recovered) {
           emit(AgentErrorEvent(e.toString()));
@@ -686,7 +695,7 @@ class AgentLoop {
       } catch (e) {
         // Unknown error — aksar transport hota hai (free tier flaky),
         // is liye foran haar mat mano, dobara koshish karo.
-        recovered = await recoverFromStall(text, reasoningText, null);
+        recovered = await recoverFromStall(text, reasoningText, null, reason: 'error: $e');
         if (!recovered) {
           emit(AgentErrorEvent(e.toString()));
           return AgentResult(

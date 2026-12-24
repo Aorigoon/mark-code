@@ -1,7 +1,7 @@
 name: termoox
 description: Mark Code - Linux terminal + own AI agent engine (Mark Engine) for Android
 publish_to: 'none'
-version: 1.44.0+147
+version: 1.44.1+148
 environment:
   sdk: '>=3.12.0 <4.0.0'
 dependencies:
@@ -69,6 +69,10 @@ flutter:
   assets:
     # Bootstrap (proot + Ubuntu rootfs) — ye na hon to phone par "Setup failed".
     # Rootfs ka naam .tar.bin hai, .gz nahi (Flutter .gz asset gunzip kar deta hai).
+    # Flutter assets platform-wise alag nahi hote, is liye ye yahan rehte
+    # hain (Android ke liye lazmi); Linux bundle se linux/CMakeLists.txt
+    # install step inhe hata deta hai, aur code gate desktop par inhe
+    # kabhi load nahi karta (BootstrapService.isDesktopPlatform).
     - assets/proot
     - assets/ubuntu-rootfs.tar.bin
     - assets/libtalloc.so.2

@@ -138,9 +138,22 @@ class AppBuilder {
           ),
         ],
         temperature: 0.3,
+      ).timeout(
+        const Duration(seconds: 45),
+        onTimeout: () => throw TimeoutException(
+          'Brief call par 45 second me jawab nahi aaya '
+          '(model: ${config.smallModel ?? config.model}).',
+        ),
       );
       brief = DesignBrief.fromJson(_extractJson(briefCompletion.text));
     } catch (e) {
+      // Khamoshi nahi: wajah UI par dikhao, phir default brief se aage.
+      onEvent?.call(
+        AgentTextEvent(
+          '(Design brief call fail hui: $e — default brief se build '
+          'jaari hai.)\n\n',
+        ),
+      );
       brief = DesignBrief(
         appName: 'App',
         tagline: prompt,
