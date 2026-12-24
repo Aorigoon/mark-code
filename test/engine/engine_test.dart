@@ -347,7 +347,7 @@ void main() {
         modelFetcher: (info, {apiKey}) async {
           asked.add(info.id);
           return {
-            'openai/gpt-4o': {'id': 'openai/gpt-4o', 'name': 'GPT-4o'},
+            'openai/gpt-4o:free': {'id': 'openai/gpt-4o:free', 'name': 'GPT-4o'},
             'openrouter/free': {
               'id': 'openrouter/free',
               'name': 'OpenRouter Free (auto)',
@@ -362,8 +362,9 @@ void main() {
         final body = await getProvider(client, base);
         final or = providerFrom(body, 'openrouter');
         final models = or['models'] as Map<String, dynamic>;
-        expect(models.keys, containsAll(['openai/gpt-4o', 'openrouter/free']));
-        expect(models['openai/gpt-4o']['name'], 'GPT-4o');
+        expect(models.keys, containsAll(['openai/gpt-4o:free', 'openrouter/free']));
+        expect(models.keys, isNot(contains('openai/gpt-4o')));
+        expect(models['openai/gpt-4o:free']['name'], 'GPT-4o');
         // Live sirf connected provider se poocha gaya; unconnected
         // (groq, ollama, vllm) se bilkul nahi — gate un ko rokta hai.
         expect(asked, ['openrouter']);
@@ -833,8 +834,8 @@ void main() {
   "openrouter": {
     "id": "openrouter", "name": "OpenRouter", "env": ["OPENROUTER_API_KEY"],
     "models": {
-      "openai/gpt-4o": {
-        "id": "openai/gpt-4o", "type": "chat", "name": "GPT-4o",
+      "openai/gpt-4o:free": {
+        "id": "openai/gpt-4o:free", "type": "chat", "name": "GPT-4o",
         "limit": {"context": 128000, "output": 16384},
         "capabilities": {"tools": {"supported": true}, "reasoning": {"supported": false}}
       }
@@ -890,13 +891,13 @@ void main() {
         modelFetcher: (info, {apiKey}) async {
           if (info.id != 'openrouter') return <String, Object?>{};
           return {
-            'openai/gpt-4o': {
-              'id': 'openai/gpt-4o',
+            'openai/gpt-4o:free': {
+              'id': 'openai/gpt-4o:free',
               'name': 'GPT-4o',
               'limit': {'context': 128000, 'output': 16384},
             },
-            'live-only-model': {
-              'id': 'live-only-model',
+            'live-only:free': {
+              'id': 'live-only:free',
               'name': 'Live Only',
               'limit': {'context': 0, 'output': 0},
             },
@@ -935,8 +936,8 @@ void main() {
         // OpenRouter: catalog model + live-only model dono.
         final orModels =
             providerFrom('openrouter')['models'] as Map<String, dynamic>;
-        expect(orModels.keys, contains('openai/gpt-4o'));
-        expect(orModels.keys, contains('live-only-model'));
+        expect(orModels.keys, contains('openai/gpt-4o:free'));
+        expect(orModels.keys, contains('live-only:free'));
         client.close();
       } finally {
         await server.stop();
@@ -984,7 +985,7 @@ void main() {
         expect(groqModels.keys, contains('other-model'));
         final orModels =
             providerFrom('openrouter')['models'] as Map<String, dynamic>;
-        expect(orModels.keys, contains('openai/gpt-4o'));
+        expect(orModels.keys, contains('openai/gpt-4o:free'));
         client.close();
       } finally {
         await server.stop();
@@ -1020,7 +1021,7 @@ void main() {
             all.firstWhere((p) => p['id'] == id) as Map<String, dynamic>;
         final orModels =
             providerFrom('openrouter')['models'] as Map<String, dynamic>;
-        expect(orModels.keys, contains('openai/gpt-4o'));
+        expect(orModels.keys, contains('openai/gpt-4o:free'));
         expect(providerFrom('groq')['models'] as Map, isEmpty);
         client.close();
       } finally {
