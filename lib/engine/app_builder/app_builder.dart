@@ -154,7 +154,7 @@ class AppBuilder {
         summary:
             'Provider key reject hui — build shuru nahi hui. $e\n'
             'Settings > Providers me sahi (poori) key lagao, phir '
-            'prompt dobara bhejo.',
+            'prompt dobara bhejo. Model list key ke baghair bhi aa jati hai, list dikhna key sahi hone ka saboot nahi.',
         stepsUsed: 0,
       );
     } catch (e) {
